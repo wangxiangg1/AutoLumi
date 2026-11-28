@@ -40,12 +40,13 @@ Pure Rust + Win32 APIs · Zero Electron / .NET bloat · `< 1 MB` idle RAM · `0%
   - **External monitors** via hardware **DDC/CI**.
   - **Laptop panels** via **WMI**.
   - **Unsupported displays** via click-through software dimming overlay (automatically excluded from screenshots & screen sharing).
-- **Visual Schedule & One-Click Sunrise/Sunset**:
+- **Visual Schedule, Smooth Fade & One-Click Sunrise/Sunset**:
   - Interactive rule rows with click/scroll time editing and Fluent brightness sliders (no raw text editing).
-  - Click **Sun times** to automatically detect local sunrise & sunset via IP geolocation (with offline timezone fallback) and NOAA solar calculations.
+  - Configurable **smooth fade transition** (`Instant` / `5s` / `15s` / `30s` / `60s`) so brightness changes gently without harsh jumps, and automatically yields if you adjust brightness manually.
+  - Click **Sun times** to detect local sunrise & sunset via direct IP geolocation (bypassing system proxies/VPNs, with offline timezone fallback) and NOAA solar calculations.
   - Smart midnight wrap-around; only triggers when entering a new time slot so manual adjustments are preserved.
 - **Global Hotkeys**: Self-drawn shortcut capture pills, 5-level step selector, and automatic popup suppression over exclusive full-screen games.
-- **Native Windows 11 Integration**: Pure SDF anti-aliased rendering that matches system Light/Dark mode, Accent color, rounded corners, Per-Monitor DPI, and auto-detects English / Chinese system language.
+- **Native Windows 11 Integration**: Pure SDF anti-aliased rendering with `Noto Sans SC` / `Segoe UI Variable` typography, automatic Light/Dark mode, Accent color, rounded corners, Per-Monitor DPI, and auto-detected English / Chinese UI.
 
 ## Download & Usage
 
