@@ -86,7 +86,11 @@ impl Hotkeys {
             }
             if unsafe { RegisterHotKey(hwnd, id, mods(hk), vk(hk)) }.is_err() {
                 unregister(hwnd);
-                return Err(format!("{} 已被其他程序占用，请更换其他快捷键。", describe(hk)));
+                return Err(if crate::i18n::is_zh() {
+                    format!("{} 已被其他程序占用，请更换其他快捷键。", describe(hk))
+                } else {
+                    format!("{} is already in use by another app.", describe(hk))
+                });
             }
         }
         Ok(())
@@ -95,16 +99,21 @@ impl Hotkeys {
     /// Rejects combinations that would break normal typing.
     pub fn validate(&self) -> std::result::Result<(), String> {
         if vk(self.up) != 0 && vk(self.up) == vk(self.down) && flags(self.up) == flags(self.down) {
-            return Err("调亮和调暗请使用不同的快捷键。".into());
+            return Err(crate::i18n::tr(
+                "调亮和调暗请使用不同的快捷键。",
+                "Brighter and dimmer must use different shortcuts.",
+            )
+            .into());
         }
         for hk in [self.up, self.down] {
             let v = vk(hk);
             let special = (0x70..=0x87).contains(&v) || v == 0x13 || v == 0x91; // F1–F24, Pause, Scroll Lock
             if v != 0 && flags(hk) & (HOTKEYF_CONTROL | HOTKEYF_ALT) == 0 && !special {
-                return Err(format!(
-                    "{} 会影响其他程序的正常输入，请搭配 Ctrl 或 Alt 键使用。",
-                    describe(hk)
-                ));
+                return Err(if crate::i18n::is_zh() {
+                    format!("{} 会影响其他程序的正常输入，请搭配 Ctrl 或 Alt 键使用。", describe(hk))
+                } else {
+                    format!("{} would interfere with typing; combine it with Ctrl or Alt.", describe(hk))
+                });
             }
         }
         Ok(())

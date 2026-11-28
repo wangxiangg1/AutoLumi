@@ -10,9 +10,11 @@
 
 mod backend;
 mod gfx;
+mod i18n;
 mod schedule;
 mod settings;
 mod shortcuts;
+mod sun;
 
 use std::ffi::c_void;
 use std::mem::size_of;
@@ -466,8 +468,14 @@ impl App {
             ..Default::default()
         };
         let tip = match self.rows.first() {
-            Some(r) if self.loaded => format!("亮度: {}%", r.value),
-            _ => "亮度调节".to_string(),
+            Some(r) if self.loaded => {
+                if i18n::is_zh() {
+                    format!("亮度: {}%", r.value)
+                } else {
+                    format!("Brightness: {}%", r.value)
+                }
+            }
+            _ => i18n::tr("亮度调节", "AutoLumi Brightness").to_string(),
         };
         for (d, s) in nid.szTip.iter_mut().zip(tip.encode_utf16()) {
             *d = s;
@@ -490,10 +498,13 @@ impl App {
         unsafe {
             let Ok(m) = CreatePopupMenu() else { return };
             let auto = autostart_enabled();
-            let _ = AppendMenuW(m, MF_STRING, ID_SHORTCUTS, w!("设置…"));
-            let _ = AppendMenuW(m, MF_STRING | if auto { MF_CHECKED } else { MF_UNCHECKED }, ID_AUTOSTART, w!("开机自启"));
+            let s_settings = HSTRING::from(i18n::tr("设置…", "Settings…"));
+            let s_autostart = HSTRING::from(i18n::tr("开机自启", "Start with Windows"));
+            let s_exit = HSTRING::from(i18n::tr("退出", "Exit"));
+            let _ = AppendMenuW(m, MF_STRING, ID_SHORTCUTS, &s_settings);
+            let _ = AppendMenuW(m, MF_STRING | if auto { MF_CHECKED } else { MF_UNCHECKED }, ID_AUTOSTART, &s_autostart);
             let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
-            let _ = AppendMenuW(m, MF_STRING, ID_EXIT, w!("退出"));
+            let _ = AppendMenuW(m, MF_STRING, ID_EXIT, &s_exit);
             menu_dark_mode(self.theme.dark);
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
@@ -970,7 +981,11 @@ impl App {
         unsafe {
             SetBkMode(dc, TRANSPARENT);
             if self.rows.is_empty() {
-                let msg = if self.loaded { "未检测到支持亮度调节的显示器" } else { "正在检测显示器…" };
+                let msg = if self.loaded {
+                    i18n::tr("未检测到支持亮度调节的显示器", "No controllable displays found")
+                } else {
+                    i18n::tr("正在检测显示器…", "Detecting displays…")
+                };
                 let mut text: Vec<u16> = msg.encode_utf16().collect();
                 let (_, h) = self.size();
                 let mut rc = RECT { left: 0, top: 0, right: w, bottom: h };

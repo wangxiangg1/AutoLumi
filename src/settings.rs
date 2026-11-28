@@ -16,20 +16,30 @@ use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::gfx::Canvas;
+use crate::i18n::{is_zh, tr};
 use crate::schedule::{Rule, Schedule};
 use crate::shortcuts::{
     describe, Hotkeys, HOTKEYF_ALT, HOTKEYF_CONTROL, HOTKEYF_EXT, HOTKEYF_SHIFT,
     POPUP_NEVER, STEPS,
 };
+use crate::sun::SunTimes;
 use crate::{colorref, Theme};
 
 /// Posted by the unified settings window to its owner; `wParam` is 1 for Save.
 pub const WM_SETTINGS: u32 = WM_APP + 4;
+const WM_SUN_RESULT: u32 = WM_APP + 10;
 
 const CLASS: PCWSTR = w!("AutoLumi.Settings");
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const MAX_RULES: usize = 6;
-const POPUP_SHORT_LABELS: [&str; 3] = ["始终", "游戏时隐藏", "从不"];
+
+fn popup_short_label(i: usize) -> &'static str {
+    match i {
+        0 => tr("始终", "Always"),
+        1 => tr("游戏时隐藏", "Not in games"),
+        _ => tr("从不", "Never"),
+    }
+}
 
 // Logical dimensions in DIPs.
 const WIN_W: f32 = 468.0;
@@ -213,6 +223,7 @@ enum Hit {
     RuleSlider(usize),
     RuleDelete(usize),
     AddRule,
+    SunTimes,
     HotkeyUp,
     HotkeyUpClear,
     HotkeyDown,
@@ -252,6 +263,7 @@ struct Layout {
     rules: Vec<RuleGeo>,
     empty_rules: Option<RectF>,
     add_btn: Option<RectF>,
+    sun_btn: RectF,
     add_hint: RectF,
     card2: RectF,
     card2_div_y: f32,
@@ -304,12 +316,15 @@ impl Layout {
         };
 
         let add_row_y = y + 4.0;
-        let add_btn = if rule_count < MAX_RULES {
-            Some(RectF::new(inner_x0, add_row_y, inner_x0 + 122.0, add_row_y + 28.0))
+        let add_w = if is_zh() { 102.0 } else { 96.0 };
+        let sun_w = if is_zh() { 104.0 } else { 104.0 };
+        let (add_btn, sun_x0) = if rule_count < MAX_RULES {
+            (Some(RectF::new(inner_x0, add_row_y, inner_x0 + add_w, add_row_y + 28.0)), inner_x0 + add_w + 8.0)
         } else {
-            None
+            (None, inner_x0)
         };
-        let add_hint = RectF::new(inner_x0 + 132.0, add_row_y, inner_x1, add_row_y + 28.0);
+        let sun_btn = RectF::new(sun_x0, add_row_y, sun_x0 + sun_w, add_row_y + 28.0);
+        let add_hint = RectF::new(sun_btn.x1 + 8.0, add_row_y, inner_x1, add_row_y + 28.0);
         let c1_y1 = add_row_y + 28.0 + 14.0;
         let card1 = RectF::new(cx0, c1_y0, cx1, c1_y1);
 
@@ -375,6 +390,7 @@ impl Layout {
             rules,
             empty_rules,
             add_btn,
+            sun_btn,
             add_hint,
             card2,
             card2_div_y: c2_div_y,
@@ -444,6 +460,11 @@ fn make_font(px: i32, weight: i32, face: PCWSTR) -> HFONT {
     }
 }
 
+struct Banner {
+    is_error: bool,
+    text: String,
+}
+
 struct WinState {
     owner: HWND,
     hwnd: HWND,
@@ -462,7 +483,8 @@ struct WinState {
     pressed: Hit,
     drag_rule: Option<usize>,
     focus: Focus,
-    error_msg: Option<String>,
+    banner: Option<Banner>,
+    sun_loading: bool,
     tracking: bool,
 }
 
@@ -472,7 +494,7 @@ impl WinState {
     }
 
     fn layout(&self) -> Layout {
-        Layout::compute(self.rules.len(), self.error_msg.is_some())
+        Layout::compute(self.rules.len(), self.banner.is_some())
     }
 
     fn invalidate(&self) {
@@ -481,16 +503,79 @@ impl WinState {
         }
     }
 
-    fn clear_error(&mut self) {
-        if self.error_msg.take().is_some() {
+    fn clear_banner(&mut self) {
+        if self.banner.take().is_some() {
             self.resize_to_fit();
         }
     }
 
-    fn set_error(&mut self, msg: String) {
-        self.error_msg = Some(msg);
+    fn set_banner(&mut self, is_error: bool, msg: String) {
+        self.banner = Some(Banner { is_error, text: msg });
         self.resize_to_fit();
         self.invalidate();
+    }
+
+    fn start_sun_detect(&mut self) {
+        if self.sun_loading {
+            return;
+        }
+        self.sun_loading = true;
+        self.clear_banner();
+        self.invalidate();
+        let hwnd_raw = self.hwnd.0 as usize;
+        std::thread::spawn(move || {
+            let result = crate::sun::detect_today();
+            let boxed = Box::into_raw(Box::new(result));
+            unsafe {
+                let target = HWND(hwnd_raw as *mut c_void);
+                if IsWindow(target).as_bool() {
+                    if PostMessageW(target, WM_SUN_RESULT, WPARAM(0), LPARAM(boxed as isize)).is_err() {
+                        let _ = Box::from_raw(boxed);
+                    }
+                } else {
+                    let _ = Box::from_raw(boxed);
+                }
+            }
+        });
+    }
+
+    fn apply_sun_times(&mut self, sun: SunTimes) {
+        self.sun_loading = false;
+        self.commit_time_focus();
+        self.sched_enabled = true;
+
+        if self.rules.len() >= 2 {
+            self.rules.sort_by_key(|r| r.minutes);
+            self.rules[0].minutes = sun.sunrise;
+            let last = self.rules.len() - 1;
+            self.rules[last].minutes = sun.sunset;
+            self.rules.sort_by_key(|r| r.minutes);
+        } else {
+            let day_b = self.rules.first().map(|r| r.brightness).unwrap_or(80);
+            self.rules = vec![
+                Rule { minutes: sun.sunrise, brightness: day_b },
+                Rule { minutes: sun.sunset, brightness: 30 },
+            ];
+        }
+
+        let sr = format!("{:02}:{:02}", sun.sunrise / 60, sun.sunrise % 60);
+        let ss = format!("{:02}:{:02}", sun.sunset / 60, sun.sunset % 60);
+        let msg = if is_zh() {
+            if sun.estimated {
+                format!("离线模式：已按系统时区估算日出 {sr} · 日落 {ss}")
+            } else if let Some(city) = sun.city {
+                format!("已更新当地日出 {sr} · 日落 {ss}（{city}）")
+            } else {
+                format!("已更新当地日出 {sr} · 日落 {ss}")
+            }
+        } else if sun.estimated {
+            format!("Offline fallback: estimated sunrise {sr} · sunset {ss}")
+        } else if let Some(city) = sun.city {
+            format!("Updated sunrise {sr} · sunset {ss} ({city})")
+        } else {
+            format!("Updated sunrise {sr} · sunset {ss}")
+        };
+        self.set_banner(false, msg);
     }
 
     fn resize_to_fit(&self) {
@@ -540,6 +625,9 @@ impl WinState {
             if add.contains(lx, ly) {
                 return Hit::AddRule;
             }
+        }
+        if lay.sun_btn.contains(lx, ly) {
+            return Hit::SunTimes;
         }
         if self.hk_up != 0 && lay.hk_up_clear.contains(lx, ly) {
             return Hit::HotkeyUpClear;
@@ -617,7 +705,7 @@ impl WinState {
             minutes: next_min,
             brightness: next_val,
         });
-        self.clear_error();
+        self.clear_banner();
         self.resize_to_fit();
         self.invalidate();
     }
@@ -626,7 +714,7 @@ impl WinState {
         if idx < self.rules.len() {
             self.commit_time_focus();
             self.rules.remove(idx);
-            self.clear_error();
+            self.clear_banner();
             self.resize_to_fit();
             self.invalidate();
         }
@@ -648,7 +736,11 @@ impl WinState {
             dedup.push(r);
         }
         if self.sched_enabled && dedup.is_empty() {
-            return Err("启用定时调节时，请至少添加一条定时规则。".into());
+            return Err(tr(
+                "启用定时调节时，请至少添加一条定时规则。",
+                "Add at least one schedule rule before enabling.",
+            )
+            .into());
         }
         let sched = Schedule {
             enabled: self.sched_enabled,
@@ -840,13 +932,27 @@ impl WinState {
             };
             cv.rrect_stroke(px(ab.x0), px(ab.y0), px(ab.x1), px(ab.y1), px(6.0), stroke, fill, p.ctrl_border);
             // "+" glyph
-            let cx = px(ab.x0 + 16.0);
+            let cx = px(ab.x0 + 15.0);
             let cy = px(ab.cy());
-            let d = px(4.2);
+            let d = px(4.0);
             let lw = (0.85 * s).max(0.8);
             cv.line(cx - d, cy, cx + d, cy, lw, p.accent);
             cv.line(cx, cy - d, cx, cy + d, lw, p.accent);
         }
+
+        // Auto sunrise/sunset button
+        let sb = lay.sun_btn;
+        let sun_fill = if self.sun_loading {
+            p.ctrl_pressed
+        } else if self.pressed == Hit::SunTimes {
+            p.ctrl_pressed
+        } else if self.hover == Hit::SunTimes {
+            p.ctrl_hover
+        } else {
+            p.ctrl_bg
+        };
+        cv.rrect_stroke(px(sb.x0), px(sb.y0), px(sb.x1), px(sb.y1), px(6.0), stroke, sun_fill, p.ctrl_border);
+        cv.sun(px(sb.x0 + 16.0), px(sb.cy()), px(13.0), if self.sun_loading { 0.35 } else { 0.85 }, p.accent);
 
         // ---- Card 2: Shortcuts ----
         cv.rrect_stroke(
@@ -940,8 +1046,13 @@ impl WinState {
             }
         }
 
-        // Inline error banner
-        if let Some(eb) = lay.error_box {
+        // Inline status / error banner
+        if let (Some(eb), Some(b)) = (lay.error_box, &self.banner) {
+            let (fill, border) = if b.is_error {
+                (p.danger_bg, p.danger_border)
+            } else {
+                (mix_rgb(p.card, p.accent, 0.12), mix_rgb(p.card_border, p.accent, 0.35))
+            };
             cv.rrect_stroke(
                 px(eb.x0),
                 px(eb.y0),
@@ -949,8 +1060,8 @@ impl WinState {
                 px(eb.y1),
                 px(6.0),
                 stroke,
-                p.danger_bg,
-                p.danger_border,
+                fill,
+                border,
             );
         }
 
@@ -1008,21 +1119,21 @@ impl WinState {
 
             // ---- Card 1 header ----
             draw_str(
-                "定时自动调节",
+                tr("定时自动调节", "Scheduled brightness"),
                 RectF::new(inner_x0, lay.card1.y0 + 10.0, lay.toggle_label.x0, lay.card1.y0 + 30.0),
                 self.fonts.title,
                 p.text,
                 DT_LEFT,
             );
             draw_str(
-                "按设定时间自动切换所有显示器亮度",
+                tr("按设定时间自动切换所有显示器亮度", "Automatically adjust all displays by time of day"),
                 RectF::new(inner_x0, lay.card1.y0 + 30.0, lay.toggle_label.x0, lay.card1.y0 + 47.0),
                 self.fonts.small,
                 p.sub,
                 DT_LEFT,
             );
             draw_str(
-                if self.sched_enabled { "开" } else { "关" },
+                if self.sched_enabled { tr("开", "On") } else { tr("关", "Off") },
                 lay.toggle_label,
                 self.fonts.body,
                 if self.sched_enabled { p.text } else { p.sub },
@@ -1035,7 +1146,7 @@ impl WinState {
             let row_sub = mix_rgb(p.sub, p.card, dim_t);
 
             if let Some(er) = lay.empty_rules {
-                draw_str("暂无定时规则，点击下方添加", er, self.fonts.body, p.muted, DT_CENTER);
+                draw_str(tr("暂无定时规则，点击下方添加", "No rules yet — add one below"), er, self.fonts.body, p.muted, DT_CENTER);
             } else {
                 for (i, rg) in lay.rules.iter().enumerate() {
                     let rule = self.rules[i];
@@ -1080,25 +1191,37 @@ impl WinState {
 
             if let Some(ab) = lay.add_btn {
                 draw_str(
-                    "添加定时规则",
-                    RectF::new(ab.x0 + 26.0, ab.y0, ab.x1 - 8.0, ab.y1),
+                    tr("添加规则", "Add rule"),
+                    RectF::new(ab.x0 + 25.0, ab.y0, ab.x1 - 6.0, ab.y1),
                     self.fonts.body,
                     p.text,
                     DT_LEFT,
                 );
             }
-            draw_str("点击或滚轮微调时间", lay.add_hint, self.fonts.small, p.muted, DT_RIGHT);
+            let sun_lbl = if self.sun_loading {
+                tr("获取中…", "Detecting…")
+            } else {
+                tr("日出日落", "Sun times")
+            };
+            draw_str(
+                sun_lbl,
+                RectF::new(lay.sun_btn.x0 + 27.0, lay.sun_btn.y0, lay.sun_btn.x1 - 6.0, lay.sun_btn.y1),
+                self.fonts.body,
+                if self.sun_loading { p.sub } else { p.text },
+                DT_LEFT,
+            );
+            draw_str(tr("滚轮或点击调时间", "Click or scroll time"), lay.add_hint, self.fonts.small, p.muted, DT_RIGHT);
 
             // ---- Card 2 header ----
             draw_str(
-                "全局快捷键",
-                RectF::new(inner_x0, lay.card2.y0 + 11.0, inner_x0 + 160.0, lay.card2.y0 + 33.0),
+                tr("全局快捷键", "Keyboard shortcuts"),
+                RectF::new(inner_x0, lay.card2.y0 + 11.0, inner_x0 + 180.0, lay.card2.y0 + 33.0),
                 self.fonts.title,
                 p.text,
                 DT_LEFT,
             );
             draw_str(
-                "点击录入 · 退格清除",
+                tr("点击录入 · 退格清除", "Click to set · Backspace clears"),
                 RectF::new(inner_x0 + 160.0, lay.card2.y0 + 11.0, inner_x1, lay.card2.y0 + 33.0),
                 self.fonts.small,
                 p.muted,
@@ -1107,10 +1230,10 @@ impl WinState {
 
             // Row labels
             let label_r = |ctrl: RectF| RectF::new(inner_x0, ctrl.y0, ctrl.x0 - 12.0, ctrl.y1);
-            draw_str("增加亮度", label_r(lay.hk_up), self.fonts.body, p.text, DT_LEFT);
-            draw_str("降低亮度", label_r(lay.hk_down), self.fonts.body, p.text, DT_LEFT);
-            draw_str("每次调节幅度", label_r(lay.step_well), self.fonts.body, p.text, DT_LEFT);
-            draw_str("快捷键弹窗提示", label_r(lay.popup_well), self.fonts.body, p.text, DT_LEFT);
+            draw_str(tr("增加亮度", "Brighter"), label_r(lay.hk_up), self.fonts.body, p.text, DT_LEFT);
+            draw_str(tr("降低亮度", "Dimmer"), label_r(lay.hk_down), self.fonts.body, p.text, DT_LEFT);
+            draw_str(tr("每次调节幅度", "Step size"), label_r(lay.step_well), self.fonts.body, p.text, DT_LEFT);
+            draw_str(tr("快捷键弹窗提示", "Show popup"), label_r(lay.popup_well), self.fonts.body, p.text, DT_LEFT);
 
             // Hotkey box texts
             for (rect, val, is_focused) in [
@@ -1119,9 +1242,9 @@ impl WinState {
             ] {
                 let text_r = RectF::new(rect.x0 + 10.0, rect.y0, rect.x1 - 28.0, rect.y1);
                 if is_focused {
-                    draw_str("请按下组合键…", text_r, self.fonts.body, p.accent, DT_LEFT);
+                    draw_str(tr("请按下组合键…", "Press shortcut…"), text_r, self.fonts.body, p.accent, DT_LEFT);
                 } else if val == 0 {
-                    draw_str("未设置", text_r, self.fonts.body, p.muted, DT_LEFT);
+                    draw_str(tr("未设置", "None"), text_r, self.fonts.body, p.muted, DT_LEFT);
                 } else {
                     let s_hk = describe(val);
                     draw_str(&s_hk, text_r, self.fonts.bold_sm, p.text, DT_LEFT | DT_END_ELLIPSIS);
@@ -1142,18 +1265,19 @@ impl WinState {
                 let selected = i as u32 == self.popup;
                 let font = if selected { self.fonts.bold_sm } else { self.fonts.small };
                 let col = if selected { p.text } else { p.sub };
-                draw_str(POPUP_SHORT_LABELS[i], *r, font, col, DT_CENTER);
+                draw_str(popup_short_label(i), *r, font, col, DT_CENTER);
             }
 
-            // Inline error banner
-            if let (Some(eb), Some(msg)) = (lay.error_box, &self.error_msg) {
-                let tr = RectF::new(eb.x0 + 12.0, eb.y0, eb.x1 - 12.0, eb.y1);
-                draw_str(msg, tr, self.fonts.small, p.danger, DT_LEFT | DT_END_ELLIPSIS);
+            // Inline status / error banner
+            if let (Some(eb), Some(b)) = (lay.error_box, &self.banner) {
+                let tr_rect = RectF::new(eb.x0 + 12.0, eb.y0, eb.x1 - 12.0, eb.y1);
+                let col = if b.is_error { p.danger } else { p.text };
+                draw_str(&b.text, tr_rect, self.fonts.small, col, DT_LEFT | DT_END_ELLIPSIS);
             }
 
             // Footer buttons
-            draw_str("取消", lay.btn_cancel, self.fonts.body, p.text, DT_CENTER);
-            draw_str("保存", lay.btn_save, self.fonts.bold_sm, p.accent_text, DT_CENTER);
+            draw_str(tr("取消", "Cancel"), lay.btn_cancel, self.fonts.body, p.text, DT_CENTER);
+            draw_str(tr("保存", "Save"), lay.btn_save, self.fonts.bold_sm, p.accent_text, DT_CENTER);
         }
     }
 }
@@ -1215,10 +1339,11 @@ impl SettingsWindow {
                 wa.top + (wa.bottom - wa.top - h) / 2,
             );
 
+            let title = HSTRING::from(tr("AutoLumi – 设置", "AutoLumi – Settings"));
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 CLASS,
-                w!("AutoLumi – 设置"),
+                &title,
                 style,
                 x,
                 y,
@@ -1253,7 +1378,8 @@ impl SettingsWindow {
                 pressed: Hit::None,
                 drag_rule: None,
                 focus: Focus::None,
-                error_msg: None,
+                banner: None,
+                sun_loading: false,
                 tracking: false,
             }));
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, state as isize);
@@ -1282,7 +1408,7 @@ impl SettingsWindow {
         unsafe {
             let ptr = GetWindowLongPtrW(self.hwnd, GWLP_USERDATA) as *mut WinState;
             if ptr.is_null() {
-                return Err("设置窗口状态异常。".into());
+                return Err(tr("设置窗口状态异常。", "Settings window state error.").into());
             }
             (*ptr).build_result()
         }
@@ -1292,7 +1418,7 @@ impl SettingsWindow {
         unsafe {
             let ptr = GetWindowLongPtrW(self.hwnd, GWLP_USERDATA) as *mut WinState;
             if !ptr.is_null() {
-                (*ptr).set_error(text.to_string());
+                (*ptr).set_banner(true, text.to_string());
             }
         }
     }
@@ -1358,6 +1484,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         WM_ERASEBKGND => return LRESULT(1),
         WM_PAINT => {
             st.paint();
+            return LRESULT(0);
+        }
+        WM_SUN_RESULT => {
+            let sun = Box::from_raw(l.0 as *mut SunTimes);
+            st.apply_sun_times(*sun);
             return LRESULT(0);
         }
         WM_DPICHANGED => {
@@ -1442,7 +1573,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             let _ = SetFocus(hwnd);
             let (lx, ly) = mouse_logical(l, st.dpi);
             let h = st.hit_test(lx, ly);
-            st.clear_error();
+            st.clear_banner();
 
             match h {
                 Hit::RuleSlider(i) => {
@@ -1503,6 +1634,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                         Hit::SchedToggle => st.sched_enabled = !st.sched_enabled,
                         Hit::RuleDelete(i) => st.delete_rule(i),
                         Hit::AddRule => st.add_rule(),
+                        Hit::SunTimes => st.start_sun_detect(),
                         Hit::HotkeyUpClear => st.hk_up = 0,
                         Hit::HotkeyDownClear => st.hk_down = 0,
                         Hit::Step(i) => st.step = STEPS[i],
@@ -1569,7 +1701,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             let vk = (w.0 & 0xFFFF) as u32;
-            st.clear_error();
+            st.clear_banner();
 
             // Hotkey capture mode
             if st.focus == Focus::HotkeyUp || st.focus == Focus::HotkeyDown {
