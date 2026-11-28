@@ -47,10 +47,15 @@ pub struct Rule {
     pub brightness: u32,
 }
 
+pub const FADE_OPTIONS: [u32; 5] = [0, 5, 15, 30, 60];
+pub const DEFAULT_FADE: u32 = 15;
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct Schedule {
     pub enabled: bool,
     pub rules: Vec<Rule>,
+    /// Transition duration in seconds (0 = instant switch).
+    pub fade_secs: u32,
 }
 
 impl Schedule {
@@ -58,12 +63,16 @@ impl Schedule {
         let enabled = reg_get_dword(w!("ScheduleEnabled")).unwrap_or(0) != 0;
         let raw = reg_get_sz(w!("ScheduleRules")).unwrap_or_else(|| DEFAULT_RULES.to_string());
         let rules = parse_rules(&raw).unwrap_or_else(|_| parse_rules(DEFAULT_RULES).unwrap_or_default());
-        Self { enabled, rules }
+        let fade_secs = reg_get_dword(w!("ScheduleFadeSecs"))
+            .filter(|v| FADE_OPTIONS.contains(v))
+            .unwrap_or(DEFAULT_FADE);
+        Self { enabled, rules, fade_secs }
     }
 
     pub fn save(&self) {
         reg_set_dword(w!("ScheduleEnabled"), if self.enabled { 1 } else { 0 });
         reg_set_sz(w!("ScheduleRules"), &self.format_rules());
+        reg_set_dword(w!("ScheduleFadeSecs"), self.fade_secs);
     }
 
     pub fn format_rules(&self) -> String {
@@ -435,7 +444,7 @@ impl ScheduleWindow {
             if enabled && rules.is_empty() {
                 return Err("请至少添加一条定时规则（例如 08:00 = 80）。".into());
             }
-            Ok(Schedule { enabled, rules })
+            Ok(Schedule { enabled, rules, fade_secs: DEFAULT_FADE })
         }
     }
 

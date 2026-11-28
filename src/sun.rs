@@ -120,28 +120,38 @@ fn day_of_year(year: i32, month: i32, day: i32) -> i32 {
 }
 
 fn fetch_ip_location() -> Option<(f64, f64, Option<String>)> {
-    // Primary: ip-api.com (fast, lightweight JSON).
-    if let Some(body) = http_get(w!("ip-api.com"), w!("/json/?fields=status,lat,lon,city"), false) {
-        if let (Some(lat), Some(lon)) = (json_f64(&body, "lat"), json_f64(&body, "lon")) {
-            let city = json_str(&body, "city").filter(|s| !s.is_empty());
-            return Some((lat, lon, city));
+    // Try direct connection first (bypassing VPN/system proxy) so local city
+    // detection reflects the user's real location; fall back to system proxy
+    // only if direct access is unavailable.
+    for use_proxy in [false, true] {
+        // Primary: ip-api.com (fast, lightweight JSON).
+        if let Some(body) = http_get(w!("ip-api.com"), w!("/json/?fields=status,lat,lon,city"), false, use_proxy) {
+            if let (Some(lat), Some(lon)) = (json_f64(&body, "lat"), json_f64(&body, "lon")) {
+                let city = json_str(&body, "city").filter(|s| !s.is_empty());
+                return Some((lat, lon, city));
+            }
         }
-    }
-    // Fallback: geojs.io over HTTPS.
-    if let Some(body) = http_get(w!("get.geojs.io"), w!("/v1/ip/geo.json"), true) {
-        if let (Some(lat), Some(lon)) = (json_f64(&body, "latitude"), json_f64(&body, "longitude")) {
-            let city = json_str(&body, "city").filter(|s| !s.is_empty());
-            return Some((lat, lon, city));
+        // Fallback: geojs.io over HTTPS.
+        if let Some(body) = http_get(w!("get.geojs.io"), w!("/v1/ip/geo.json"), true, use_proxy) {
+            if let (Some(lat), Some(lon)) = (json_f64(&body, "latitude"), json_f64(&body, "longitude")) {
+                let city = json_str(&body, "city").filter(|s| !s.is_empty());
+                return Some((lat, lon, city));
+            }
         }
     }
     None
 }
 
-fn http_get(host: PCWSTR, path: PCWSTR, https: bool) -> Option<String> {
+fn http_get(host: PCWSTR, path: PCWSTR, https: bool, use_proxy: bool) -> Option<String> {
     unsafe {
+        let access = if use_proxy {
+            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
+        } else {
+            WINHTTP_ACCESS_TYPE_NO_PROXY
+        };
         let session = WinHttpOpen(
             w!("AutoLumi/1.2"),
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+            access,
             PCWSTR::null(),
             PCWSTR::null(),
             0,

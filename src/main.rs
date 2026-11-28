@@ -52,7 +52,9 @@ const TIMER_TRAY: usize = 1;
 const TIMER_OSD: usize = 2;
 const TIMER_RELEASE: usize = 3;
 const TIMER_SCHEDULE: usize = 4;
+const TIMER_FADE: usize = 5;
 const SCHEDULE_MS: u32 = 30_000;
+const FADE_TICK_MS: u32 = 250;
 /// How long the popup stays up after a keyboard shortcut.
 const OSD_MS: u32 = 1500;
 /// After a shortcut used without the popup, how long to keep the monitor
@@ -152,9 +154,18 @@ struct App {
     settings: Option<SettingsWindow>,
     schedule: Schedule,
     last_sched_slot: Option<u16>,
+    fade: Option<FadeState>,
     /// The popup was opened by a keyboard shortcut: shown without taking
     /// focus, and hidden again after `OSD_MS`.
     osd: bool,
+}
+
+struct FadeState {
+    target: u32,
+    starts: Vec<u32>,
+    started_at: u32,
+    duration_ms: u32,
+    awaiting_rows: bool,
 }
 
 struct Dim {
@@ -244,6 +255,7 @@ fn main() {
             settings: None,
             schedule: Schedule::load(),
             last_sched_slot: None,
+            fade: None,
             osd: false,
         });
         let app = Box::into_raw(app);
@@ -332,6 +344,7 @@ impl App {
                 }
                 WM_SETTINGS => self.settings_done(w.0 != 0),
                 WM_TIMER if w.0 == TIMER_SCHEDULE => self.check_schedule(false),
+                WM_TIMER if w.0 == TIMER_FADE => self.step_fade(),
                 WM_TIMER if w.0 == TIMER_OSD => {
                     if self.hover.is_some() || self.drag.is_some() {
                         SetTimer(self.hwnd, TIMER_OSD, OSD_MS, None);
@@ -528,6 +541,7 @@ impl App {
     /// A brighter/dimmer shortcut: move every display by `delta` and flash
     /// the popup as feedback without taking focus from the current app.
     fn shortcut(&mut self, delta: i32) {
+        self.cancel_fade();
         let _ = self.tx.send(Cmd::Nudge(delta));
         unsafe {
             if self.visible() {
@@ -602,16 +616,79 @@ impl App {
 
     fn check_schedule(&mut self, force: bool) {
         let Some((slot, target)) = self.schedule.current_target() else {
+            self.cancel_fade();
             return;
         };
         if !force && self.last_sched_slot == Some(slot) {
             return;
         }
         self.last_sched_slot = Some(slot);
-        let _ = self.tx.send(Cmd::SetAll(target));
-        unsafe {
-            if !self.visible() {
-                SetTimer(self.hwnd, TIMER_RELEASE, RELEASE_MS, None);
+        self.cancel_fade();
+        if self.schedule.fade_secs == 0 {
+            let _ = self.tx.send(Cmd::SetAll(target));
+            unsafe {
+                if !self.visible() {
+                    SetTimer(self.hwnd, TIMER_RELEASE, RELEASE_MS, None);
+                }
+            }
+        } else {
+            self.fade = Some(FadeState {
+                target,
+                starts: Vec::new(),
+                started_at: 0,
+                duration_ms: self.schedule.fade_secs * 1000,
+                awaiting_rows: true,
+            });
+            let _ = self.tx.send(Cmd::Refresh);
+        }
+    }
+
+    fn cancel_fade(&mut self) {
+        if self.fade.take().is_some() {
+            unsafe {
+                let _ = KillTimer(self.hwnd, TIMER_FADE);
+            }
+        }
+    }
+
+    fn step_fade(&mut self) {
+        let Some(f) = &self.fade else {
+            unsafe {
+                let _ = KillTimer(self.hwnd, TIMER_FADE);
+            }
+            return;
+        };
+        if f.awaiting_rows || self.rows.is_empty() {
+            return;
+        }
+        let now = unsafe { GetTickCount() };
+        let elapsed = now.wrapping_sub(f.started_at);
+        let t = (elapsed as f32 / f.duration_ms.max(1) as f32).clamp(0.0, 1.0);
+        let target = f.target;
+        let starts = f.starts.clone();
+
+        for i in 0..self.rows.len() {
+            let start = starts.get(i).copied().unwrap_or(self.rows[i].value) as f32;
+            let want = (start + (target as f32 - start) * t).round().clamp(0.0, 100.0) as u32;
+            if self.rows[i].value != want {
+                self.rows[i].value = want;
+                match self.rows[i].soft.clone() {
+                    Some(dev) => self.set_dim(&dev, want),
+                    None => {
+                        let _ = self.tx.send(Cmd::Set(i, want));
+                    }
+                }
+            }
+        }
+        if self.visible() {
+            self.invalidate();
+        }
+        if t >= 1.0 {
+            self.cancel_fade();
+            unsafe {
+                if !self.visible() {
+                    SetTimer(self.hwnd, TIMER_RELEASE, RELEASE_MS, None);
+                }
             }
         }
     }
@@ -750,9 +827,30 @@ impl App {
             }
         }
         self.tray(NIM_MODIFY);
+
+        if self.fade.as_ref().is_some_and(|f| f.awaiting_rows) {
+            let starts: Vec<u32> = self.rows.iter().map(|r| r.value).collect();
+            let target = self.fade.as_ref().map(|f| f.target).unwrap_or(0);
+            if starts.is_empty() || starts.iter().all(|&v| v == target) {
+                self.cancel_fade();
+                unsafe {
+                    if !self.visible() {
+                        SetTimer(self.hwnd, TIMER_RELEASE, RELEASE_MS, None);
+                    }
+                }
+            } else if let Some(f) = &mut self.fade {
+                f.starts = starts;
+                f.started_at = unsafe { GetTickCount() };
+                f.awaiting_rows = false;
+                unsafe {
+                    SetTimer(self.hwnd, TIMER_FADE, FADE_TICK_MS, None);
+                }
+            }
+        }
     }
 
     fn set_value(&mut self, i: usize, v: u32) {
+        self.cancel_fade();
         let Some(r) = self.rows.get_mut(i) else { return };
         let v = v.min(100);
         if r.value != v {
@@ -1038,24 +1136,30 @@ fn ui_font(px: i32, face: PCWSTR) -> HFONT {
     }
 }
 
-/// Segoe UI Variable ships with Windows 11; fall back to Segoe UI on Windows 10.
+/// Prefer Noto Sans SC when installed, falling back to Segoe UI Variable (Win11) / Segoe UI (Win10).
 fn pick_font_face() -> PCWSTR {
-    let want = w!("Segoe UI Variable Text");
+    let candidates = [
+        (w!("Noto Sans SC"), "Noto Sans SC"),
+        (w!("Noto Sans CJK SC"), "Noto Sans CJK SC"),
+        (w!("Segoe UI Variable Text"), "Segoe UI Variable Text"),
+    ];
     unsafe {
-        let font = ui_font(12, want);
         let dc = CreateCompatibleDC(None);
-        let old = SelectObject(dc, HGDIOBJ(font.0));
-        let mut buf = [0u16; 64];
-        let n = (GetTextFaceW(dc, Some(&mut buf)) as usize).min(buf.len());
-        SelectObject(dc, old);
-        let _ = DeleteDC(dc);
-        let _ = DeleteObject(HGDIOBJ(font.0));
-        let got = String::from_utf16_lossy(&buf[..n]);
-        if got.trim_end_matches('\0') == "Segoe UI Variable Text" {
-            want
-        } else {
-            w!("Segoe UI")
+        for (wide, expected) in candidates {
+            let font = ui_font(12, wide);
+            let old = SelectObject(dc, HGDIOBJ(font.0));
+            let mut buf = [0u16; 64];
+            let n = (GetTextFaceW(dc, Some(&mut buf)) as usize).min(buf.len());
+            SelectObject(dc, old);
+            let _ = DeleteObject(HGDIOBJ(font.0));
+            let got = String::from_utf16_lossy(&buf[..n]);
+            if got.trim_end_matches('\0').eq_ignore_ascii_case(expected) {
+                let _ = DeleteDC(dc);
+                return wide;
+            }
         }
+        let _ = DeleteDC(dc);
+        w!("Segoe UI")
     }
 }
 

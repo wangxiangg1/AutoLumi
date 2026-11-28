@@ -17,7 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::gfx::Canvas;
 use crate::i18n::{is_zh, tr};
-use crate::schedule::{Rule, Schedule};
+use crate::schedule::{Rule, Schedule, FADE_OPTIONS};
 use crate::shortcuts::{
     describe, Hotkeys, HOTKEYF_ALT, HOTKEYF_CONTROL, HOTKEYF_EXT, HOTKEYF_SHIFT,
     POPUP_NEVER, STEPS,
@@ -32,6 +32,16 @@ const WM_SUN_RESULT: u32 = WM_APP + 10;
 const CLASS: PCWSTR = w!("AutoLumi.Settings");
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const MAX_RULES: usize = 6;
+
+fn fade_label(secs: u32) -> String {
+    if secs == 0 {
+        tr("即时", "Instant").to_string()
+    } else if is_zh() {
+        format!("{secs}秒")
+    } else {
+        format!("{secs}s")
+    }
+}
 
 fn popup_short_label(i: usize) -> &'static str {
     match i {
@@ -224,6 +234,7 @@ enum Hit {
     RuleDelete(usize),
     AddRule,
     SunTimes,
+    Fade(usize),
     HotkeyUp,
     HotkeyUpClear,
     HotkeyDown,
@@ -265,6 +276,9 @@ struct Layout {
     add_btn: Option<RectF>,
     sun_btn: RectF,
     add_hint: RectF,
+    card1_fade_div_y: f32,
+    fade_well: RectF,
+    fades: [RectF; 5],
     card2: RectF,
     card2_div_y: f32,
     hk_up: RectF,
@@ -325,14 +339,23 @@ impl Layout {
         };
         let sun_btn = RectF::new(sun_x0, add_row_y, sun_x0 + sun_w, add_row_y + 28.0);
         let add_hint = RectF::new(sun_btn.x1 + 8.0, add_row_y, inner_x1, add_row_y + 28.0);
-        let c1_y1 = add_row_y + 28.0 + 14.0;
+        let card1_fade_div_y = add_row_y + 28.0 + 12.0;
+        let fade_cy = card1_fade_div_y + 26.0;
+        let ctrl_x0 = inner_x1 - 230.0;
+        let ctrl_x1 = inner_x1;
+        let fade_well = RectF::new(ctrl_x0, fade_cy - 15.0, ctrl_x1, fade_cy + 15.0);
+        let fade_inner_w = (fade_well.w() - 6.0) / 5.0;
+        let mut fades = [RectF::new(0.0, 0.0, 0.0, 0.0); 5];
+        for (i, slot) in fades.iter_mut().enumerate() {
+            let fx0 = fade_well.x0 + 3.0 + fade_inner_w * i as f32;
+            *slot = RectF::new(fx0, fade_well.y0 + 3.0, fx0 + fade_inner_w, fade_well.y1 - 3.0);
+        }
+        let c1_y1 = fade_cy + 25.0;
         let card1 = RectF::new(cx0, c1_y0, cx1, c1_y1);
 
         // ---- Card 2: Shortcuts ----
         let c2_y0 = c1_y1 + 12.0;
         let c2_div_y = c2_y0 + 44.0;
-        let ctrl_x0 = inner_x1 - 230.0;
-        let ctrl_x1 = inner_x1;
 
         let row0_cy = c2_div_y + 10.0 + HK_ROW_H * 0.5;
         let hk_up = RectF::new(ctrl_x0, row0_cy - 14.0, ctrl_x1, row0_cy + 14.0);
@@ -392,6 +415,9 @@ impl Layout {
             add_btn,
             sun_btn,
             add_hint,
+            card1_fade_div_y,
+            fade_well,
+            fades,
             card2,
             card2_div_y: c2_div_y,
             hk_up,
@@ -475,6 +501,7 @@ struct WinState {
     fonts: Fonts,
     sched_enabled: bool,
     rules: Vec<Rule>,
+    fade_secs: u32,
     hk_up: u32,
     hk_down: u32,
     step: u32,
@@ -629,6 +656,11 @@ impl WinState {
         if lay.sun_btn.contains(lx, ly) {
             return Hit::SunTimes;
         }
+        for (i, r) in lay.fades.iter().enumerate() {
+            if r.contains(lx, ly) {
+                return Hit::Fade(i);
+            }
+        }
         if self.hk_up != 0 && lay.hk_up_clear.contains(lx, ly) {
             return Hit::HotkeyUpClear;
         }
@@ -745,6 +777,7 @@ impl WinState {
         let sched = Schedule {
             enabled: self.sched_enabled,
             rules: dedup,
+            fade_secs: self.fade_secs,
         };
         let hk = Hotkeys {
             up: self.hk_up,
@@ -953,6 +986,30 @@ impl WinState {
         };
         cv.rrect_stroke(px(sb.x0), px(sb.y0), px(sb.x1), px(sb.y1), px(6.0), stroke, sun_fill, p.ctrl_border);
         cv.sun(px(sb.x0 + 16.0), px(sb.cy()), px(13.0), if self.sun_loading { 0.35 } else { 0.85 }, p.accent);
+
+        // Card 1 bottom divider + Fade transition segmented control
+        cv.hline(
+            px(lay.card1.x0 + 1.0).round() as i32,
+            px(lay.card1.x1 - 1.0).round() as i32,
+            px(lay.card1_fade_div_y).round() as i32,
+            p.divider,
+        );
+        cv.rrect(
+            px(lay.fade_well.x0),
+            px(lay.fade_well.y0),
+            px(lay.fade_well.x1),
+            px(lay.fade_well.y1),
+            px(6.0),
+            p.well,
+        );
+        for (i, r) in lay.fades.iter().enumerate() {
+            let selected = FADE_OPTIONS[i] == self.fade_secs;
+            if selected {
+                cv.rrect_stroke(px(r.x0), px(r.y0), px(r.x1), px(r.y1), px(4.5), stroke, p.seg_active, p.seg_active_border);
+            } else if self.hover == Hit::Fade(i) {
+                cv.rrect(px(r.x0), px(r.y0), px(r.x1), px(r.y1), px(4.5), mix_rgb(p.well, p.seg_active, 0.5));
+            }
+        }
 
         // ---- Card 2: Shortcuts ----
         cv.rrect_stroke(
@@ -1212,6 +1269,17 @@ impl WinState {
             );
             draw_str(tr("滚轮或点击调时间", "Click or scroll time"), lay.add_hint, self.fonts.small, p.muted, DT_RIGHT);
 
+            // Fade transition row
+            let fade_lbl_r = RectF::new(inner_x0, lay.fade_well.y0, lay.fade_well.x0 - 12.0, lay.fade_well.y1);
+            draw_str(tr("平滑过渡", "Transition"), fade_lbl_r, self.fonts.body, p.text, DT_LEFT);
+            for (i, r) in lay.fades.iter().enumerate() {
+                let selected = FADE_OPTIONS[i] == self.fade_secs;
+                let lbl = fade_label(FADE_OPTIONS[i]);
+                let font = if selected { self.fonts.bold_sm } else { self.fonts.small };
+                let col = if selected { p.text } else { p.sub };
+                draw_str(&lbl, *r, font, col, DT_CENTER);
+            }
+
             // ---- Card 2 header ----
             draw_str(
                 tr("全局快捷键", "Keyboard shortcuts"),
@@ -1370,6 +1438,7 @@ impl SettingsWindow {
                 fonts,
                 sched_enabled: sched.enabled,
                 rules,
+                fade_secs: sched.fade_secs,
                 hk_up: hk.up,
                 hk_down: hk.down,
                 step: hk.step,
@@ -1635,6 +1704,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                         Hit::RuleDelete(i) => st.delete_rule(i),
                         Hit::AddRule => st.add_rule(),
                         Hit::SunTimes => st.start_sun_detect(),
+                        Hit::Fade(i) => st.fade_secs = FADE_OPTIONS[i],
                         Hit::HotkeyUpClear => st.hk_up = 0,
                         Hit::HotkeyDownClear => st.hk_down = 0,
                         Hit::Step(i) => st.step = STEPS[i],
