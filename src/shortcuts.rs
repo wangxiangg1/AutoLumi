@@ -25,7 +25,7 @@ pub const HK_DOWN: i32 = 2;
 /// Posted by the settings window to its owner; `wParam` is 1 for Save.
 pub const WM_SETTINGS: u32 = WM_APP + 4;
 pub const STEPS: [u32; 5] = [1, 2, 5, 10, 20];
-const DEFAULT_STEP: u32 = 5;
+pub const DEFAULT_STEP: u32 = 5;
 
 /// When a shortcut shows the popup as feedback.
 pub const POPUP_ALWAYS: u32 = 0;
@@ -33,7 +33,7 @@ pub const POPUP_ALWAYS: u32 = 0;
 /// would drop out of full screen (and often minimize) if a window appeared.
 pub const POPUP_EXCEPT_GAMES: u32 = 1;
 pub const POPUP_NEVER: u32 = 2;
-const POPUP_LABELS: [&str; 3] = ["始终显示", "全屏游戏时隐藏", "从不显示"];
+pub const POPUP_LABELS: [&str; 3] = ["始终显示", "全屏游戏时隐藏", "从不显示"];
 
 const KEY: PCWSTR = w!("Software\\BrightnessTray");
 const CLASS: PCWSTR = w!("BrightnessTray.Shortcuts");

@@ -11,6 +11,7 @@
 mod backend;
 mod gfx;
 mod schedule;
+mod settings;
 mod shortcuts;
 
 use std::ffi::c_void;
@@ -20,8 +21,9 @@ use std::sync::mpsc::Sender;
 
 use backend::{Cmd, Row};
 use gfx::Canvas;
-use schedule::{Schedule, ScheduleWindow, WM_SCHEDULE};
-use shortcuts::{Hotkeys, Settings, HK_DOWN, HK_UP, WM_SETTINGS};
+use schedule::Schedule;
+use settings::{SettingsWindow, WM_SETTINGS};
+use shortcuts::{Hotkeys, HK_DOWN, HK_UP};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
@@ -145,9 +147,8 @@ struct App {
     /// Software-dimming overlays, one per dimmed display.
     dims: Vec<Dim>,
     hotkeys: Hotkeys,
-    settings: Option<Settings>,
+    settings: Option<SettingsWindow>,
     schedule: Schedule,
-    schedule_win: Option<ScheduleWindow>,
     last_sched_slot: Option<u16>,
     /// The popup was opened by a keyboard shortcut: shown without taking
     /// focus, and hidden again after `OSD_MS`.
@@ -240,7 +241,6 @@ fn main() {
             hotkeys: Hotkeys::load(),
             settings: None,
             schedule: Schedule::load(),
-            schedule_win: None,
             last_sched_slot: None,
             osd: false,
         });
@@ -273,13 +273,8 @@ fn main() {
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            // Tab / Esc handling for the shortcuts and schedule windows.
+            // Tab / Esc handling for the settings window.
             if let Some(s) = &app.settings {
-                if IsDialogMessageW(s.hwnd, &msg).as_bool() {
-                    continue;
-                }
-            }
-            if let Some(s) = &app.schedule_win {
                 if IsDialogMessageW(s.hwnd, &msg).as_bool() {
                     continue;
                 }
@@ -340,7 +335,6 @@ impl App {
                     }
                 }
                 WM_SETTINGS => self.settings_done(w.0 != 0),
-                WM_SCHEDULE => self.schedule_done(w.0 != 0),
                 WM_TIMER if w.0 == TIMER_SCHEDULE => self.check_schedule(false),
                 WM_TIMER if w.0 == TIMER_OSD => {
                     if self.hover.is_some() || self.drag.is_some() {
@@ -502,13 +496,7 @@ impl App {
         unsafe {
             let Ok(m) = CreatePopupMenu() else { return };
             let auto = autostart_enabled();
-            let _ = AppendMenuW(m, MF_STRING, ID_SHORTCUTS, w!("快捷键设置…"));
-            let _ = AppendMenuW(
-                m,
-                MF_STRING | if self.schedule.enabled { MF_CHECKED } else { MF_UNCHECKED },
-                ID_SCHEDULE,
-                w!("定时亮度调节…"),
-            );
+            let _ = AppendMenuW(m, MF_STRING, ID_SHORTCUTS, w!("设置…"));
             let _ = AppendMenuW(m, MF_STRING | if auto { MF_CHECKED } else { MF_UNCHECKED }, ID_AUTOSTART, w!("开机自启"));
             let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
             let _ = AppendMenuW(m, MF_STRING, ID_EXIT, w!("退出"));
@@ -521,7 +509,6 @@ impl App {
             let _ = DestroyMenu(m);
             match cmd.0 as usize {
                 ID_SHORTCUTS => self.open_settings(),
-                ID_SCHEDULE => self.open_schedule(),
                 ID_AUTOSTART => set_autostart(!auto),
                 ID_EXIT => {
                     let _ = DestroyWindow(self.hwnd);
@@ -573,7 +560,7 @@ impl App {
         // shortcut types it into the box instead of changing brightness.
         shortcuts::unregister(self.hwnd);
         let icon = unsafe { make_icon(GetSystemMetricsForDpi(SM_CXICON, GetDpiForSystem()), 0xFFB347) };
-        self.settings = Settings::open(self.hwnd, self.hotkeys, self.face, icon);
+        self.settings = SettingsWindow::open(self.hwnd, self.hotkeys, &self.schedule, self.face, icon);
         if self.settings.is_none() {
             let _ = self.hotkeys.register(self.hwnd);
         }
@@ -582,14 +569,24 @@ impl App {
     fn settings_done(&mut self, save: bool) {
         let Some(s) = &self.settings else { return };
         if save {
-            let new = s.read();
-            if let Err(e) = new.validate().and_then(|_| new.register(self.hwnd)) {
+            let (new_hk, new_sched) = match s.read() {
+                Ok(v) => v,
+                Err(e) => {
+                    s.error(&e);
+                    return;
+                }
+            };
+            if let Err(e) = new_hk.validate().and_then(|_| new_hk.register(self.hwnd)) {
                 s.error(&e);
                 return;
             }
-            new.save();
-            self.hotkeys = new;
+            new_hk.save();
+            new_sched.save();
+            self.hotkeys = new_hk;
+            self.schedule = new_sched;
             self.settings = None;
+            self.last_sched_slot = None;
+            self.check_schedule(true);
         } else {
             self.settings = None;
             let _ = self.hotkeys.register(self.hwnd);
@@ -597,35 +594,6 @@ impl App {
     }
 
     // ---- schedule -----------------------------------------------------------
-
-    fn open_schedule(&mut self) {
-        if let Some(s) = &self.schedule_win {
-            unsafe {
-                let _ = SetForegroundWindow(s.hwnd);
-            }
-            return;
-        }
-        let icon = unsafe { make_icon(GetSystemMetricsForDpi(SM_CXICON, GetDpiForSystem()), 0xFFB347) };
-        self.schedule_win = ScheduleWindow::open(self.hwnd, &self.schedule, self.face, icon);
-    }
-
-    fn schedule_done(&mut self, save: bool) {
-        let Some(s) = &self.schedule_win else { return };
-        if save {
-            match s.read() {
-                Ok(new) => {
-                    new.save();
-                    self.schedule = new;
-                    self.schedule_win = None;
-                    self.last_sched_slot = None;
-                    self.check_schedule(true);
-                }
-                Err(e) => s.error(&e),
-            }
-        } else {
-            self.schedule_win = None;
-        }
-    }
 
     fn check_schedule(&mut self, force: bool) {
         let Some((slot, target)) = self.schedule.current_target() else {
