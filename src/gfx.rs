@@ -58,6 +58,98 @@ impl Canvas<'_> {
         self.shade(x0 + hx, y0 + hy, hx, hy, c, |x, y| sd_rbox(x, y, hx, hy, r));
     }
 
+    /// Rounded rectangle with an anti-aliased inner border of `stroke` pixels.
+    pub fn rrect_stroke(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, stroke: f32, fill: u32, border: u32) {
+        let (hx, hy) = ((x1 - x0) / 2.0, (y1 - y0) / 2.0);
+        if hx <= 0.0 || hy <= 0.0 {
+            return;
+        }
+        let r = r.min(hx).min(hy);
+        let cx = x0 + hx;
+        let cy = y0 + hy;
+        let ix0 = ((x0 - 1.0).floor() as i32).max(0);
+        let ix1 = ((x1 + 1.0).ceil() as i32).min(self.w);
+        let iy0 = ((y0 - 1.0).floor() as i32).max(0);
+        let iy1 = ((y1 + 1.0).ceil() as i32).min(self.h);
+        for y in iy0..iy1 {
+            for x in ix0..ix1 {
+                let d = sd_rbox(x as f32 + 0.5 - cx, y as f32 + 0.5 - cy, hx, hy, r);
+                let outer = cov(d);
+                if outer <= 0.0 {
+                    continue;
+                }
+                let inner = cov(d + stroke);
+                let idx = (y * self.w + x) as usize;
+                if inner >= 1.0 {
+                    self.px[idx] = fill;
+                } else {
+                    self.blend(idx, border, outer);
+                    if inner > 0.0 {
+                        self.blend(idx, fill, inner);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Outlined (hollow) rounded rectangle with an anti-aliased stroke.
+    pub fn rrect_outline(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, stroke: f32, border: u32) {
+        let (hx, hy) = ((x1 - x0) / 2.0, (y1 - y0) / 2.0);
+        if hx <= 0.0 || hy <= 0.0 {
+            return;
+        }
+        let r = r.min(hx).min(hy);
+        let cx = x0 + hx;
+        let cy = y0 + hy;
+        let ix0 = ((x0 - 1.0).floor() as i32).max(0);
+        let ix1 = ((x1 + 1.0).ceil() as i32).min(self.w);
+        let iy0 = ((y0 - 1.0).floor() as i32).max(0);
+        let iy1 = ((y1 + 1.0).ceil() as i32).min(self.h);
+        for y in iy0..iy1 {
+            for x in ix0..ix1 {
+                let d = sd_rbox(x as f32 + 0.5 - cx, y as f32 + 0.5 - cy, hx, hy, r);
+                let a = (cov(d) - cov(d + stroke)).clamp(0.0, 1.0);
+                if a > 0.0 {
+                    self.blend((y * self.w + x) as usize, border, a);
+                }
+            }
+        }
+    }
+
+    /// Anti-aliased line segment with rounded caps of radius `r`.
+    pub fn line(&mut self, ax: f32, ay: f32, bx: f32, by: f32, r: f32, c: u32) {
+        let min_x = ax.min(bx) - r - 1.0;
+        let max_x = ax.max(bx) + r + 1.0;
+        let min_y = ay.min(by) - r - 1.0;
+        let max_y = ay.max(by) + r + 1.0;
+        let ix0 = (min_x.floor() as i32).max(0);
+        let ix1 = (max_x.ceil() as i32).min(self.w);
+        let iy0 = (min_y.floor() as i32).max(0);
+        let iy1 = (max_y.ceil() as i32).min(self.h);
+        for y in iy0..iy1 {
+            for x in ix0..ix1 {
+                let d = sd_segment(x as f32 + 0.5, y as f32 + 0.5, ax, ay, bx, by, r);
+                let a = cov(d);
+                if a > 0.0 {
+                    self.blend((y * self.w + x) as usize, c, a);
+                }
+            }
+        }
+    }
+
+    /// Fast 1-pixel horizontal hairline.
+    pub fn hline(&mut self, x0: i32, x1: i32, y: i32, c: u32) {
+        if y < 0 || y >= self.h {
+            return;
+        }
+        let a = x0.max(0);
+        let b = x1.min(self.w);
+        if a < b {
+            let row = (y * self.w) as usize;
+            self.px[row + a as usize..row + b as usize].fill(c);
+        }
+    }
+
     pub fn circle(&mut self, cx: f32, cy: f32, r: f32, c: u32) {
         self.shade(cx, cy, r, r, c, |x, y| x.hypot(y) - r);
     }

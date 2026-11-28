@@ -76,19 +76,19 @@ const WHEEL_STEP: i32 = 2;
 
 static APP: AtomicPtr<App> = AtomicPtr::new(std::ptr::null_mut());
 
-struct Theme {
-    dark: bool,
-    bg: u32,
-    text: u32,
-    sub: u32,
-    track: u32,
-    thumb: u32,
-    thumb_edge: u32,
-    accent: u32,
+pub(crate) struct Theme {
+    pub dark: bool,
+    pub bg: u32,
+    pub text: u32,
+    pub sub: u32,
+    pub track: u32,
+    pub thumb: u32,
+    pub thumb_edge: u32,
+    pub accent: u32,
 }
 
 impl Theme {
-    fn load() -> Self {
+    pub(crate) fn load() -> Self {
         let personalize = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
         let dark = match std::env::var("BRIGHTNESS_TRAY_THEME").as_deref() {
             Ok("light") => false,
@@ -273,12 +273,6 @@ fn main() {
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            // Tab / Esc handling for the settings window.
-            if let Some(s) = &app.settings {
-                if IsDialogMessageW(s.hwnd, &msg).as_bool() {
-                    continue;
-                }
-            }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -1055,7 +1049,7 @@ fn dpi_override() -> Option<u32> {
     std::env::var("BRIGHTNESS_TRAY_DPI").ok()?.parse().ok()
 }
 
-fn colorref(rgb: u32) -> COLORREF {
+pub(crate) fn colorref(rgb: u32) -> COLORREF {
     COLORREF((rgb & 0xFF) << 16 | (rgb & 0xFF00) | (rgb >> 16) & 0xFF)
 }
 

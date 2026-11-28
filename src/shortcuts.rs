@@ -39,10 +39,10 @@ const KEY: PCWSTR = w!("Software\\BrightnessTray");
 const CLASS: PCWSTR = w!("BrightnessTray.Shortcuts");
 const HKM_SETHOTKEY: u32 = WM_USER + 1;
 const HKM_GETHOTKEY: u32 = WM_USER + 2;
-const HOTKEYF_SHIFT: u32 = 0x1;
-const HOTKEYF_CONTROL: u32 = 0x2;
-const HOTKEYF_ALT: u32 = 0x4;
-const HOTKEYF_EXT: u32 = 0x8;
+pub(crate) const HOTKEYF_SHIFT: u32 = 0x1;
+pub(crate) const HOTKEYF_CONTROL: u32 = 0x2;
+pub(crate) const HOTKEYF_ALT: u32 = 0x4;
+pub(crate) const HOTKEYF_EXT: u32 = 0x8;
 const ID_OK: usize = 1;
 const ID_CANCEL: usize = 2;
 
@@ -149,7 +149,10 @@ fn mods(hk: u32) -> HOT_KEY_MODIFIERS {
 }
 
 /// "Ctrl + Alt + Up", as shown in the hotkey control.
-fn describe(hk: u32) -> String {
+pub(crate) fn describe(hk: u32) -> String {
+    if vk(hk) == 0 {
+        return String::new();
+    }
     let f = flags(hk);
     let mut parts: Vec<String> = Vec::new();
     for (bit, name) in [(HOTKEYF_CONTROL, "Ctrl"), (HOTKEYF_ALT, "Alt"), (HOTKEYF_SHIFT, "Shift")] {
