@@ -61,7 +61,7 @@ const DIM_CLASS: PCWSTR = w!("BrightnessTray.Dim");
 /// never goes fully black.
 const DIM_MAX_ALPHA: u32 = 220;
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const RUN_NAME: PCWSTR = w!("BrightnessTray");
+const RUN_NAME: PCWSTR = w!("AutoLumi");
 const BACKGROUND_ARG: &str = "--background";
 const SHORTCUTS_ARG: &str = "--shortcuts";
 
@@ -478,8 +478,8 @@ impl App {
             ..Default::default()
         };
         let tip = match self.rows.first() {
-            Some(r) if self.loaded => format!("Brightness: {}%", r.value),
-            _ => "Brightness".to_string(),
+            Some(r) if self.loaded => format!("亮度: {}%", r.value),
+            _ => "亮度调节".to_string(),
         };
         for (d, s) in nid.szTip.iter_mut().zip(tip.encode_utf16()) {
             *d = s;
@@ -502,16 +502,16 @@ impl App {
         unsafe {
             let Ok(m) = CreatePopupMenu() else { return };
             let auto = autostart_enabled();
-            let _ = AppendMenuW(m, MF_STRING, ID_SHORTCUTS, w!("Keyboard shortcuts…"));
+            let _ = AppendMenuW(m, MF_STRING, ID_SHORTCUTS, w!("快捷键设置…"));
             let _ = AppendMenuW(
                 m,
                 MF_STRING | if self.schedule.enabled { MF_CHECKED } else { MF_UNCHECKED },
                 ID_SCHEDULE,
-                w!("Schedule…"),
+                w!("定时亮度调节…"),
             );
-            let _ = AppendMenuW(m, MF_STRING | if auto { MF_CHECKED } else { MF_UNCHECKED }, ID_AUTOSTART, w!("Start with Windows"));
+            let _ = AppendMenuW(m, MF_STRING | if auto { MF_CHECKED } else { MF_UNCHECKED }, ID_AUTOSTART, w!("开机自启"));
             let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
-            let _ = AppendMenuW(m, MF_STRING, ID_EXIT, w!("Exit"));
+            let _ = AppendMenuW(m, MF_STRING, ID_EXIT, w!("退出"));
             menu_dark_mode(self.theme.dark);
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
@@ -1008,7 +1008,7 @@ impl App {
         unsafe {
             SetBkMode(dc, TRANSPARENT);
             if self.rows.is_empty() {
-                let msg = if self.loaded { "No displays with adjustable brightness" } else { "Looking for displays…" };
+                let msg = if self.loaded { "未检测到支持亮度调节的显示器" } else { "正在检测显示器…" };
                 let mut text: Vec<u16> = msg.encode_utf16().collect();
                 let (_, h) = self.size();
                 let mut rc = RECT { left: 0, top: 0, right: w, bottom: h };

@@ -33,7 +33,7 @@ pub const POPUP_ALWAYS: u32 = 0;
 /// would drop out of full screen (and often minimize) if a window appeared.
 pub const POPUP_EXCEPT_GAMES: u32 = 1;
 pub const POPUP_NEVER: u32 = 2;
-const POPUP_LABELS: [&str; 3] = ["Always", "Except over full-screen games", "Never"];
+const POPUP_LABELS: [&str; 3] = ["始终显示", "全屏游戏时隐藏", "从不显示"];
 
 const KEY: PCWSTR = w!("Software\\BrightnessTray");
 const CLASS: PCWSTR = w!("BrightnessTray.Shortcuts");
@@ -86,7 +86,7 @@ impl Hotkeys {
             }
             if unsafe { RegisterHotKey(hwnd, id, mods(hk), vk(hk)) }.is_err() {
                 unregister(hwnd);
-                return Err(format!("{} is already used by another app. Please pick a different shortcut.", describe(hk)));
+                return Err(format!("{} 已被其他程序占用，请更换其他快捷键。", describe(hk)));
             }
         }
         Ok(())
@@ -95,14 +95,14 @@ impl Hotkeys {
     /// Rejects combinations that would break normal typing.
     pub fn validate(&self) -> std::result::Result<(), String> {
         if vk(self.up) != 0 && vk(self.up) == vk(self.down) && flags(self.up) == flags(self.down) {
-            return Err("Please use two different shortcuts.".into());
+            return Err("调亮和调暗请使用不同的快捷键。".into());
         }
         for hk in [self.up, self.down] {
             let v = vk(hk);
             let special = (0x70..=0x87).contains(&v) || v == 0x13 || v == 0x91; // F1–F24, Pause, Scroll Lock
             if v != 0 && flags(hk) & (HOTKEYF_CONTROL | HOTKEYF_ALT) == 0 && !special {
                 return Err(format!(
-                    "{} would stop that key working in other apps. Please add Ctrl or Alt.",
+                    "{} 会影响其他程序的正常输入，请搭配 Ctrl 或 Alt 键使用。",
                     describe(hk)
                 ));
             }
@@ -235,7 +235,7 @@ impl Settings {
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 CLASS,
-                w!("Brightness Tray – keyboard shortcuts"),
+                w!("亮度调节 – 快捷键设置"),
                 style,
                 x,
                 y,
@@ -270,18 +270,18 @@ impl Settings {
                 c
             };
             let tab = WS_TABSTOP.0;
-            child(0, w!("STATIC"), w!("Change the brightness of all displays from any app. Click a box, then press the keys you want. Backspace clears a box."), 0, 0, 16, 12, 360, 36);
-            child(0, w!("STATIC"), w!("Increase brightness"), 0, 0, 16, 64, 140, 20);
+            child(0, w!("STATIC"), w!("全局调节所有显示器亮度。点击输入框后按下组合键，按退格键 (Backspace) 可清除。"), 0, 0, 16, 12, 360, 36);
+            child(0, w!("STATIC"), w!("增加亮度"), 0, 0, 16, 64, 140, 20);
             let up = child(WS_EX_CLIENTEDGE.0, w!("msctls_hotkey32"), w!(""), tab, 10, 160, 60, 216, 26);
-            child(0, w!("STATIC"), w!("Decrease brightness"), 0, 0, 16, 100, 140, 20);
+            child(0, w!("STATIC"), w!("降低亮度"), 0, 0, 16, 100, 140, 20);
             let down = child(WS_EX_CLIENTEDGE.0, w!("msctls_hotkey32"), w!(""), tab, 11, 160, 96, 216, 26);
-            child(0, w!("STATIC"), w!("Change per press"), 0, 0, 16, 138, 140, 20);
+            child(0, w!("STATIC"), w!("每次调节幅度"), 0, 0, 16, 138, 140, 20);
             let list = tab | 0x0003 /* CBS_DROPDOWNLIST */ | WS_VSCROLL.0;
             let step = child(0, w!("COMBOBOX"), w!(""), list, 12, 160, 133, 110, 200);
-            child(0, w!("STATIC"), w!("Show popup"), 0, 0, 16, 175, 140, 20);
+            child(0, w!("STATIC"), w!("快捷键弹窗提示"), 0, 0, 16, 175, 140, 20);
             let popup = child(0, w!("COMBOBOX"), w!(""), list, 13, 160, 170, 216, 200);
-            child(0, w!("BUTTON"), w!("Save"), tab | 0x0001 /* BS_DEFPUSHBUTTON */, ID_OK, 196, 214, 86, 28);
-            child(0, w!("BUTTON"), w!("Cancel"), tab, ID_CANCEL, 290, 214, 86, 28);
+            child(0, w!("BUTTON"), w!("保存"), tab | 0x0001 /* BS_DEFPUSHBUTTON */, ID_OK, 196, 214, 86, 28);
+            child(0, w!("BUTTON"), w!("取消"), tab, ID_CANCEL, 290, 214, 86, 28);
 
             SendMessageW(up, HKM_SETHOTKEY, WPARAM(hk.up as usize), LPARAM(0));
             SendMessageW(down, HKM_SETHOTKEY, WPARAM(hk.down as usize), LPARAM(0));
@@ -319,7 +319,7 @@ impl Settings {
 
     pub fn error(&self, text: &str) {
         unsafe {
-            MessageBoxW(self.hwnd, &HSTRING::from(text), w!("Keyboard shortcuts"), MB_OK | MB_ICONWARNING);
+            MessageBoxW(self.hwnd, &HSTRING::from(text), w!("快捷键设置"), MB_OK | MB_ICONWARNING);
         }
     }
 }

@@ -12,8 +12,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build
-        run: cargo build --release --locked
+        run: cargo build --release
       - uses: actions/upload-artifact@v4
         with:
-          name: BrightnessTray
-          path: target/release/BrightnessTray.exe
+          name: AutoLumi
+          path: target/release/AutoLumi.exe

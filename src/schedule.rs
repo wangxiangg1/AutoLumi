@@ -109,32 +109,32 @@ pub fn parse_rules(text: &str) -> std::result::Result<Vec<Rule>, String> {
             let a = parts.next().unwrap_or("");
             let b = parts.next().unwrap_or("");
             if parts.next().is_some() || b.is_empty() {
-                return Err(format!("Line {}: invalid format '{}'. Use HH:MM = 0-100.", idx + 1, line));
+                return Err(format!("第 {} 行格式无效：'{}'。请使用 HH:MM = 0-100。", idx + 1, line));
             }
             (a, b)
         };
 
         let Some((h_str, m_str)) = time_part.split_once(':') else {
-            return Err(format!("Line {}: invalid time '{}'. Use HH:MM (24-hour).", idx + 1, time_part));
+            return Err(format!("第 {} 行时间格式无效：'{}'。请使用 24 小时制 HH:MM。", idx + 1, time_part));
         };
         let hour: u16 = h_str
             .trim()
             .parse()
-            .map_err(|_| format!("Line {}: invalid hour '{}'.", idx + 1, h_str.trim()))?;
+            .map_err(|_| format!("第 {} 行小时无效：'{}'。", idx + 1, h_str.trim()))?;
         let min: u16 = m_str
             .trim()
             .parse()
-            .map_err(|_| format!("Line {}: invalid minute '{}'.", idx + 1, m_str.trim()))?;
+            .map_err(|_| format!("第 {} 行分钟无效：'{}'。", idx + 1, m_str.trim()))?;
         if hour >= 24 || min >= 60 {
-            return Err(format!("Line {}: time {:02}:{:02} out of range (00:00-23:59).", idx + 1, hour, min));
+            return Err(format!("第 {} 行时间 {:02}:{:02} 超出范围（00:00-23:59）。", idx + 1, hour, min));
         }
 
         let val_clean = val_part.trim_end_matches('%').trim();
         let brightness: u32 = val_clean
             .parse()
-            .map_err(|_| format!("Line {}: invalid brightness '{}'. Use 0-100.", idx + 1, val_part))?;
+            .map_err(|_| format!("第 {} 行亮度值无效：'{}'。请填写 0-100。", idx + 1, val_part))?;
         if brightness > 100 {
-            return Err(format!("Line {}: brightness {} out of range (0-100).", idx + 1, brightness));
+            return Err(format!("第 {} 行亮度值 {} 超出范围（0-100）。", idx + 1, brightness));
         }
 
         let minutes = hour * 60 + min;
@@ -274,7 +274,7 @@ impl ScheduleWindow {
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 CLASS,
-                w!("Brightness Tray – schedule"),
+                w!("亮度调节 – 定时设置"),
                 style,
                 x,
                 y,
@@ -316,7 +316,7 @@ impl ScheduleWindow {
             let enable_chk = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 w!("BUTTON"),
-                w!("Enable scheduled brightness"),
+                w!("启用定时自动调节亮度"),
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX_STYLE),
                 s(16),
                 s(14),
@@ -339,7 +339,7 @@ impl ScheduleWindow {
             let lbl = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 w!("STATIC"),
-                w!("Rules (one per line, 24h format: HH:MM = 0-100):"),
+                w!("定时规则（每行一条，24小时制，格式 HH:MM = 0-100）："),
                 WS_CHILD | WS_VISIBLE,
                 s(16),
                 s(46),
@@ -379,7 +379,7 @@ impl ScheduleWindow {
             let ok_btn = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 w!("BUTTON"),
-                w!("Save"),
+                w!("保存"),
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_DEFPUSHBUTTON_STYLE),
                 s(204),
                 s(212),
@@ -396,7 +396,7 @@ impl ScheduleWindow {
             let cancel_btn = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 w!("BUTTON"),
-                w!("Cancel"),
+                w!("取消"),
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_PUSHBUTTON_STYLE),
                 s(288),
                 s(212),
@@ -433,7 +433,7 @@ impl ScheduleWindow {
             let text = String::from_utf16_lossy(&buf[..got]);
             let rules = parse_rules(&text)?;
             if enabled && rules.is_empty() {
-                return Err("Please add at least one rule (e.g. 08:00 = 80).".into());
+                return Err("请至少添加一条定时规则（例如 08:00 = 80）。".into());
             }
             Ok(Schedule { enabled, rules })
         }
@@ -445,7 +445,7 @@ impl ScheduleWindow {
             MessageBoxW(
                 self.hwnd,
                 PCWSTR(text.as_ptr()),
-                w!("Brightness Tray – schedule"),
+                w!("亮度调节 – 定时设置"),
                 MB_OK | MB_ICONWARNING,
             );
         }

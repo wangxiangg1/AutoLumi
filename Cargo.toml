@@ -7,7 +7,7 @@ license = "MIT"
 repository = "https://github.com/PriyanshuGeTRekT/Universal-Monitor-Brightness-control"
 
 [[bin]]
-name = "BrightnessTray"
+name = "AutoLumi"
 path = "src/main.rs"
 
 [dependencies.windows]
