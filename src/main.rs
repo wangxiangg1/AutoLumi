@@ -10,6 +10,7 @@
 
 mod backend;
 mod gfx;
+mod schedule;
 mod shortcuts;
 
 use std::ffi::c_void;
@@ -19,6 +20,7 @@ use std::sync::mpsc::Sender;
 
 use backend::{Cmd, Row};
 use gfx::Canvas;
+use schedule::{Schedule, ScheduleWindow, WM_SCHEDULE};
 use shortcuts::{Hotkeys, Settings, HK_DOWN, HK_UP, WM_SETTINGS};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -41,9 +43,12 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const ID_AUTOSTART: usize = 1;
 const ID_EXIT: usize = 2;
 const ID_SHORTCUTS: usize = 3;
+const ID_SCHEDULE: usize = 4;
 const TIMER_TRAY: usize = 1;
 const TIMER_OSD: usize = 2;
 const TIMER_RELEASE: usize = 3;
+const TIMER_SCHEDULE: usize = 4;
+const SCHEDULE_MS: u32 = 30_000;
 /// How long the popup stays up after a keyboard shortcut.
 const OSD_MS: u32 = 1500;
 /// After a shortcut used without the popup, how long to keep the monitor
@@ -141,6 +146,9 @@ struct App {
     dims: Vec<Dim>,
     hotkeys: Hotkeys,
     settings: Option<Settings>,
+    schedule: Schedule,
+    schedule_win: Option<ScheduleWindow>,
+    last_sched_slot: Option<u16>,
     /// The popup was opened by a keyboard shortcut: shown without taking
     /// focus, and hidden again after `OSD_MS`.
     osd: bool,
@@ -231,6 +239,9 @@ fn main() {
             dims: Vec::new(),
             hotkeys: Hotkeys::load(),
             settings: None,
+            schedule: Schedule::load(),
+            schedule_win: None,
+            last_sched_slot: None,
             osd: false,
         });
         let app = Box::into_raw(app);
@@ -248,6 +259,8 @@ fn main() {
         }
         // A shortcut taken by another app since it was saved is skipped quietly.
         let _ = app.hotkeys.register(hwnd);
+        SetTimer(hwnd, TIMER_SCHEDULE, SCHEDULE_MS, None);
+        app.check_schedule(true);
 
         if open_shortcuts {
             app.open_settings();
@@ -260,8 +273,13 @@ fn main() {
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            // Tab / Esc handling for the shortcuts window.
+            // Tab / Esc handling for the shortcuts and schedule windows.
             if let Some(s) = &app.settings {
+                if IsDialogMessageW(s.hwnd, &msg).as_bool() {
+                    continue;
+                }
+            }
+            if let Some(s) = &app.schedule_win {
                 if IsDialogMessageW(s.hwnd, &msg).as_bool() {
                     continue;
                 }
@@ -322,6 +340,8 @@ impl App {
                     }
                 }
                 WM_SETTINGS => self.settings_done(w.0 != 0),
+                WM_SCHEDULE => self.schedule_done(w.0 != 0),
+                WM_TIMER if w.0 == TIMER_SCHEDULE => self.check_schedule(false),
                 WM_TIMER if w.0 == TIMER_OSD => {
                     if self.hover.is_some() || self.drag.is_some() {
                         SetTimer(self.hwnd, TIMER_OSD, OSD_MS, None);
@@ -483,6 +503,12 @@ impl App {
             let Ok(m) = CreatePopupMenu() else { return };
             let auto = autostart_enabled();
             let _ = AppendMenuW(m, MF_STRING, ID_SHORTCUTS, w!("Keyboard shortcuts…"));
+            let _ = AppendMenuW(
+                m,
+                MF_STRING | if self.schedule.enabled { MF_CHECKED } else { MF_UNCHECKED },
+                ID_SCHEDULE,
+                w!("Schedule…"),
+            );
             let _ = AppendMenuW(m, MF_STRING | if auto { MF_CHECKED } else { MF_UNCHECKED }, ID_AUTOSTART, w!("Start with Windows"));
             let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
             let _ = AppendMenuW(m, MF_STRING, ID_EXIT, w!("Exit"));
@@ -495,6 +521,7 @@ impl App {
             let _ = DestroyMenu(m);
             match cmd.0 as usize {
                 ID_SHORTCUTS => self.open_settings(),
+                ID_SCHEDULE => self.open_schedule(),
                 ID_AUTOSTART => set_autostart(!auto),
                 ID_EXIT => {
                     let _ = DestroyWindow(self.hwnd);
@@ -566,6 +593,53 @@ impl App {
         } else {
             self.settings = None;
             let _ = self.hotkeys.register(self.hwnd);
+        }
+    }
+
+    // ---- schedule -----------------------------------------------------------
+
+    fn open_schedule(&mut self) {
+        if let Some(s) = &self.schedule_win {
+            unsafe {
+                let _ = SetForegroundWindow(s.hwnd);
+            }
+            return;
+        }
+        let icon = unsafe { make_icon(GetSystemMetricsForDpi(SM_CXICON, GetDpiForSystem()), 0xFFB347) };
+        self.schedule_win = ScheduleWindow::open(self.hwnd, &self.schedule, self.face, icon);
+    }
+
+    fn schedule_done(&mut self, save: bool) {
+        let Some(s) = &self.schedule_win else { return };
+        if save {
+            match s.read() {
+                Ok(new) => {
+                    new.save();
+                    self.schedule = new;
+                    self.schedule_win = None;
+                    self.last_sched_slot = None;
+                    self.check_schedule(true);
+                }
+                Err(e) => s.error(&e),
+            }
+        } else {
+            self.schedule_win = None;
+        }
+    }
+
+    fn check_schedule(&mut self, force: bool) {
+        let Some((slot, target)) = self.schedule.current_target() else {
+            return;
+        };
+        if !force && self.last_sched_slot == Some(slot) {
+            return;
+        }
+        self.last_sched_slot = Some(slot);
+        let _ = self.tx.send(Cmd::SetAll(target));
+        unsafe {
+            if !self.visible() {
+                SetTimer(self.hwnd, TIMER_RELEASE, RELEASE_MS, None);
+            }
         }
     }
 

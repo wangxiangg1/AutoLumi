@@ -30,6 +30,9 @@ pub enum Cmd {
     /// Change every display by this many percent (keyboard shortcuts),
     /// enumerating first if needed, then post the new levels to the UI.
     Nudge(i32),
+    /// Set every display to this exact percent (scheduled brightness),
+    /// enumerating first if needed, then post the new levels to the UI.
+    SetAll(u32),
     /// Drop every handle and COM object and trim the working set.
     Release,
 }
@@ -98,6 +101,10 @@ fn run(rx: Receiver<Cmd>, hwnd: HWND, msg: u32) {
                     None => pending.push((i, v)),
                 },
                 Cmd::Nudge(d) => nudge += d,
+                Cmd::SetAll(v) => {
+                    settle(&mut b, &mut pending, &mut nudge);
+                    post(b.set_all(v), 0);
+                }
                 Cmd::Refresh => {
                     settle(&mut b, &mut pending, &mut nudge);
                     b.refresh();
@@ -198,6 +205,20 @@ impl Backend {
                 if v != m.value {
                     self.set(i, v);
                 }
+            }
+        }
+        self.rows()
+    }
+
+    /// Sets every display to `target` percent (0..=100).
+    fn set_all(&mut self, target: u32) -> Vec<Row> {
+        if self.mons.is_empty() {
+            self.refresh();
+        }
+        let v = target.min(100);
+        for i in 0..self.mons.len() {
+            if self.mons[i].value != v {
+                self.set(i, v);
             }
         }
         self.rows()
