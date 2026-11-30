@@ -17,9 +17,9 @@ Pure Rust + Win32 APIs · Zero Electron / .NET bloat · `< 1 MB` idle RAM · `0%
 
 ## Preview
 
-| Brightness Flyout (Light / Dark) | Pure Self-Drawn Windows 11 Fluent Settings |
-| :---: | :---: |
-| <img src="docs/images/popup-light.png" width="320" alt="Light flyout" /><br/><br/><img src="docs/images/popup-dark.png" width="320" alt="Dark flyout" /> | <img src="docs/images/settings-en.png" width="340" alt="Settings window (English)" /> |
+| Brightness Flyout (Light / Dark) | Scheduled Brightness (3-Tab Fluent UI) | Automatic Dark Mode |
+| :---: | :---: | :---: |
+| <img src="docs/images/popup-light.png" width="260" alt="Light flyout" /><br/><br/><img src="docs/images/popup-dark.png" width="260" alt="Dark flyout" /> | <img src="docs/images/settings-en.png" width="300" alt="Settings window (English)" /> | <img src="docs/images/darkmode-en.png" width="300" alt="Automatic Dark Mode (English)" /> |
 
 ## Why AutoLumi?
 

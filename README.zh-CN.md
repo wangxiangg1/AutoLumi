@@ -17,9 +17,9 @@
 
 ## 界面预览
 
-| 亮度调节浮窗（浅色 / 深色） | 纯自绘 Windows 11 Fluent 设置界面 |
-| :---: | :---: |
-| <img src="docs/images/popup-light.png" width="320" alt="浅色亮度浮窗" /><br/><br/><img src="docs/images/popup-dark.png" width="320" alt="深色亮度浮窗" /> | <img src="docs/images/settings-zh.png" width="340" alt="中文设置窗口" /> |
+| 亮度调节浮窗（浅色 / 深色） | 定时亮度（3 页签 Fluent 设置） | 原生自动深色模式 |
+| :---: | :---: | :---: |
+| <img src="docs/images/popup-light.png" width="260" alt="浅色亮度浮窗" /><br/><br/><img src="docs/images/popup-dark.png" width="260" alt="深色亮度浮窗" /> | <img src="docs/images/settings-zh.png" width="300" alt="中文设置窗口" /> | <img src="docs/images/darkmode-zh.png" width="300" alt="自动深色模式设置" /> |
 
 ## 与同类工具对比
 
