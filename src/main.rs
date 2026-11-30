@@ -618,6 +618,7 @@ impl App {
             }
             return;
         }
+        set_eco(false);
         // Released while the window is open, so pressing the current
         // shortcut types it into the box instead of changing brightness.
         shortcuts::unregister(self.hwnd);
@@ -665,6 +666,12 @@ impl App {
         } else {
             self.settings = None;
             let _ = self.hotkeys.register(self.hwnd);
+        }
+        if self.settings.is_none() && !self.visible() {
+            set_eco(true);
+            unsafe {
+                SetTimer(self.hwnd, TIMER_RELEASE, RELEASE_MS, None);
+            }
         }
     }
 
