@@ -4,7 +4,7 @@
 
 [English](README.md) | **简体中文**
 
-**超轻量级（仅约 310 KB）Windows 10/11 原生托盘自动亮度与自动深色模式工具。**  
+**超轻量级（仅约 165 KB）Windows 10/11 原生托盘自动亮度与自动深色模式工具。**  
 纯 Rust + Win32 API · 零 Electron / .NET 依赖 · 待机内存 `< 1 MB` · 空闲 CPU `0%`
 
 [![Latest Release](https://img.shields.io/github/v/release/wangxiangg1/AutoLumi?style=flat-square&color=005FB8)](https://github.com/wangxiangg1/AutoLumi/releases/latest)
@@ -26,7 +26,7 @@
 | 特性 | **AutoLumi** | Twinkle Tray | Auto Dark Mode |
 | :--- | :---: | :---: | :---: |
 | **技术栈** | 纯 Rust + Win32 | Electron (Chromium) | C# / .NET |
-| **体积** | **约 310 KB（单文件）** | 约 150 MB | 约 15 MB + .NET |
+| **体积** | **约 165 KB（单文件）** | 约 150 MB | 约 15 MB + .NET |
 | **待机内存** | **< 1 MB**（EcoQoS） | 约 80 - 150 MB | 约 30 - 60 MB |
 | **DDC/CI + WMI + 软调光** | ✅ | ✅ | ❌ |
 | **原生自动深色模式** | ✅（应用 / 任务栏独立切换） | ❌ | ✅ |
@@ -36,7 +36,7 @@
 
 ## 核心特性
 
-- **极致轻量省电**：单文件便携 exe 仅约 310 KB，零运行时依赖；空闲时自动启用 Windows EcoQoS 并压缩工作集，常驻内存不到 1 MB、CPU 0%。
+- **极致轻量省电**：单文件便携 exe 仅约 165 KB，零运行时依赖；空闲时自动启用 Windows EcoQoS 并压缩工作集，常驻内存不到 1 MB、CPU 0%。
 - **全显示器兼容**：
   - **外接显示器**：通过原生 **DDC/CI** 协议直接调节硬件背光。
   - **笔记本内屏**：通过 **WMI** 调节硬件背光。

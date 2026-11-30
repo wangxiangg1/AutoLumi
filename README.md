@@ -4,7 +4,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-**Ultra-lightweight (~310 KB) native Windows 10/11 tray app for automatic monitor brightness & native Auto Dark Mode.**  
+**Ultra-lightweight (~165 KB) native Windows 10/11 tray app for automatic monitor brightness & native Auto Dark Mode.**  
 Pure Rust + Win32 APIs · Zero Electron / .NET bloat · `< 1 MB` idle RAM · `0%` idle CPU
 
 [![Latest Release](https://img.shields.io/github/v/release/wangxiangg1/AutoLumi?style=flat-square&color=005FB8)](https://github.com/wangxiangg1/AutoLumi/releases/latest)
@@ -26,7 +26,7 @@ Pure Rust + Win32 APIs · Zero Electron / .NET bloat · `< 1 MB` idle RAM · `0%
 | Feature | **AutoLumi** | Twinkle Tray | Auto Dark Mode |
 | :--- | :---: | :---: | :---: |
 | **Tech Stack** | Pure Rust + Win32 | Electron (Chromium) | C# / .NET |
-| **Binary Size** | **~310 KB (single `.exe`)** | ~150 MB | ~15 MB + .NET |
+| **Binary Size** | **~165 KB (single `.exe`)** | ~150 MB | ~15 MB + .NET |
 | **Idle Memory** | **< 1 MB** (EcoQoS) | ~80–150 MB | ~30–60 MB |
 | **DDC/CI + WMI + Software Dimming** | ✅ | ✅ | ❌ |
 | **Native Auto Dark Mode** | ✅ (Apps / System independent) | ❌ | ✅ |
@@ -36,7 +36,7 @@ Pure Rust + Win32 APIs · Zero Electron / .NET bloat · `< 1 MB` idle RAM · `0%
 
 ## Features
 
-- **Ultra-Lightweight & Eco-Friendly**: Single portable ~310 KB executable with zero runtime dependencies. Uses Windows EcoQoS and working-set trimming so idle RAM stays under 1 MB with 0% CPU.
+- **Ultra-Lightweight & Eco-Friendly**: Single portable ~165 KB executable with zero runtime dependencies. Uses Windows EcoQoS and working-set trimming so idle RAM stays under 1 MB with 0% CPU.
 - **Universal Display Control**:
   - **External monitors** via hardware **DDC/CI**.
   - **Laptop panels** via **WMI**.
