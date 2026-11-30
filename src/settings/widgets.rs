@@ -9,7 +9,6 @@ use crate::{colorref, Theme};
 
 pub const WIN_W: f32 = 468.0;
 pub const PAD: f32 = 16.0;
-pub const CARD_W: f32 = WIN_W - PAD * 2.0;
 pub const CARD_R: f32 = 8.0;
 pub const CARD_PAD: f32 = 16.0;
 
