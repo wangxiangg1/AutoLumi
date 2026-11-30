@@ -9,8 +9,10 @@
 #![windows_subsystem = "windows"]
 
 mod backend;
+mod darkmode;
 mod gfx;
 mod i18n;
+mod reg;
 mod schedule;
 mod settings;
 mod shortcuts;
@@ -22,17 +24,19 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::mpsc::Sender;
 
 use backend::{Cmd, Row};
+use darkmode::{current_system_is_dark, DarkModeConfig, ThemeApplyReq, ThemeSlot};
 use gfx::Canvas;
 use schedule::Schedule;
 use settings::{SettingsWindow, WM_SETTINGS};
 use shortcuts::{Hotkeys, HK_DOWN, HK_UP};
+use sun::SunTimes;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Registry::*;
-use windows::Win32::System::SystemInformation::GetTickCount;
+use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount};
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -47,13 +51,15 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const ID_AUTOSTART: usize = 1;
 const ID_EXIT: usize = 2;
 const ID_SHORTCUTS: usize = 3;
-const ID_SCHEDULE: usize = 4;
+const ID_TOGGLE_THEME: usize = 4;
 const TIMER_TRAY: usize = 1;
 const TIMER_OSD: usize = 2;
 const TIMER_RELEASE: usize = 3;
 const TIMER_SCHEDULE: usize = 4;
 const TIMER_FADE: usize = 5;
+const TIMER_STARTUP_THEME: usize = 6;
 const SCHEDULE_MS: u32 = 30_000;
+const STARTUP_THEME_MS: u32 = 4_000;
 const FADE_TICK_MS: u32 = 250;
 /// How long the popup stays up after a keyboard shortcut.
 const OSD_MS: u32 = 1500;
@@ -97,12 +103,12 @@ impl Theme {
         let dark = match std::env::var("BRIGHTNESS_TRAY_THEME").as_deref() {
             Ok("light") => false,
             Ok("dark") => true,
-            _ => reg_dword(personalize, w!("SystemUsesLightTheme")) == Some(0),
+            _ => reg::get_dword(personalize, w!("SystemUsesLightTheme")) == Some(0),
         };
         // AccentPalette holds 8 RGBA swatches, light3 → dark3. Windows 11 uses
         // light2 for controls in dark mode and dark1 in light mode.
         let mut pal = [0u8; 32];
-        let accent = if reg_binary(w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent"), w!("AccentPalette"), &mut pal) {
+        let accent = if reg::get_binary(w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent"), w!("AccentPalette"), &mut pal) {
             let i = if dark { 4 } else { 16 };
             (pal[i] as u32) << 16 | (pal[i + 1] as u32) << 8 | pal[i + 2] as u32
         } else if dark {
@@ -155,6 +161,11 @@ struct App {
     schedule: Schedule,
     last_sched_slot: Option<u16>,
     fade: Option<FadeState>,
+    darkmode: DarkModeConfig,
+    sun_times: SunTimes,
+    last_sun_date: (u16, u16, u16),
+    last_theme_slot: Option<ThemeSlot>,
+    pending_theme: Option<ThemeSlot>,
     /// The popup was opened by a keyboard shortcut: shown without taking
     /// focus, and hidden again after `OSD_MS`.
     osd: bool,
@@ -230,6 +241,7 @@ fn main() {
         let corner = DWMWCP_ROUND;
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const _ as *const c_void, 4);
 
+        let st_now = GetLocalTime();
         let app = Box::new(App {
             hwnd,
             tx: backend::spawn(hwnd, WM_ROWS),
@@ -256,6 +268,11 @@ fn main() {
             schedule: Schedule::load(),
             last_sched_slot: None,
             fade: None,
+            darkmode: DarkModeConfig::load(),
+            sun_times: sun::today_local(),
+            last_sun_date: (st_now.wYear, st_now.wMonth, st_now.wDay),
+            last_theme_slot: None,
+            pending_theme: None,
             osd: false,
         });
         let app = Box::into_raw(app);
@@ -275,6 +292,9 @@ fn main() {
         let _ = app.hotkeys.register(hwnd);
         SetTimer(hwnd, TIMER_SCHEDULE, SCHEDULE_MS, None);
         app.check_schedule(true);
+        if app.darkmode.enabled {
+            SetTimer(hwnd, TIMER_STARTUP_THEME, STARTUP_THEME_MS, None);
+        }
 
         if open_shortcuts {
             app.open_settings();
@@ -343,7 +363,15 @@ impl App {
                     }
                 }
                 WM_SETTINGS => self.settings_done(w.0 != 0),
-                WM_TIMER if w.0 == TIMER_SCHEDULE => self.check_schedule(false),
+                WM_TIMER if w.0 == TIMER_SCHEDULE => {
+                    self.refresh_sun_if_new_day();
+                    self.check_schedule(false);
+                    self.check_darkmode(false);
+                }
+                WM_TIMER if w.0 == TIMER_STARTUP_THEME => {
+                    let _ = KillTimer(self.hwnd, TIMER_STARTUP_THEME);
+                    self.check_darkmode(true);
+                }
                 WM_TIMER if w.0 == TIMER_FADE => self.step_fade(),
                 WM_TIMER if w.0 == TIMER_OSD => {
                     if self.hover.is_some() || self.drag.is_some() {
@@ -452,6 +480,12 @@ impl App {
                     PostQuitMessage(0);
                 }
                 WM_DISPLAYCHANGE => self.sync_dims(),
+                WM_POWERBROADCAST if w.0 as u32 == PBT_APMRESUMEAUTOMATIC => {
+                    self.refresh_sun_if_new_day();
+                    let _ = self.tx.send(Cmd::Refresh);
+                    self.check_schedule(true);
+                    self.check_darkmode(true);
+                }
                 WM_TIMER if w.0 == TIMER_TRAY => {
                     self.tray_retries += 1;
                     if self.tray(NIM_ADD) || self.tray_retries >= 60 {
@@ -511,9 +545,17 @@ impl App {
         unsafe {
             let Ok(m) = CreatePopupMenu() else { return };
             let auto = autostart_enabled();
+            let is_dark = current_system_is_dark();
+            let s_toggle_theme = HSTRING::from(if is_dark {
+                i18n::tr("切换到浅色模式", "Switch to Light Mode")
+            } else {
+                i18n::tr("切换到深色模式", "Switch to Dark Mode")
+            });
             let s_settings = HSTRING::from(i18n::tr("设置…", "Settings…"));
             let s_autostart = HSTRING::from(i18n::tr("开机自启", "Start with Windows"));
             let s_exit = HSTRING::from(i18n::tr("退出", "Exit"));
+            let _ = AppendMenuW(m, MF_STRING, ID_TOGGLE_THEME, &s_toggle_theme);
+            let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
             let _ = AppendMenuW(m, MF_STRING, ID_SHORTCUTS, &s_settings);
             let _ = AppendMenuW(m, MF_STRING | if auto { MF_CHECKED } else { MF_UNCHECKED }, ID_AUTOSTART, &s_autostart);
             let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
@@ -526,6 +568,7 @@ impl App {
             let _ = PostMessageW(self.hwnd, WM_NULL, WPARAM(0), LPARAM(0));
             let _ = DestroyMenu(m);
             match cmd.0 as usize {
+                ID_TOGGLE_THEME => self.toggle_theme_now(!is_dark),
                 ID_SHORTCUTS => self.open_settings(),
                 ID_AUTOSTART => set_autostart(!auto),
                 ID_EXIT => {
@@ -579,7 +622,7 @@ impl App {
         // shortcut types it into the box instead of changing brightness.
         shortcuts::unregister(self.hwnd);
         let icon = unsafe { make_icon(GetSystemMetricsForDpi(SM_CXICON, GetDpiForSystem()), 0xFFB347) };
-        self.settings = SettingsWindow::open(self.hwnd, self.hotkeys, &self.schedule, self.face, icon);
+        self.settings = SettingsWindow::open(self.hwnd, self.hotkeys, &self.schedule, self.darkmode, self.face, icon);
         if self.settings.is_none() {
             let _ = self.hotkeys.register(self.hwnd);
         }
@@ -588,7 +631,7 @@ impl App {
     fn settings_done(&mut self, save: bool) {
         let Some(s) = &self.settings else { return };
         if save {
-            let (new_hk, new_sched) = match s.read() {
+            let (new_hk, new_sched, new_dm, new_autostart) = match s.read() {
                 Ok(v) => v,
                 Err(e) => {
                     s.error(&e);
@@ -601,14 +644,89 @@ impl App {
             }
             new_hk.save();
             new_sched.save();
+            new_dm.save();
+            if new_autostart != autostart_enabled() {
+                set_autostart(new_autostart);
+            }
             self.hotkeys = new_hk;
             self.schedule = new_sched;
+            self.darkmode = new_dm;
+            self.sun_times = sun::today_local();
             self.settings = None;
             self.last_sched_slot = None;
             self.check_schedule(true);
+            if self.darkmode.enabled {
+                self.last_theme_slot = None;
+                self.pending_theme = None;
+                self.check_darkmode(true);
+            } else {
+                self.pending_theme = None;
+            }
         } else {
             self.settings = None;
             let _ = self.hotkeys.register(self.hwnd);
+        }
+    }
+
+    // ---- darkmode -----------------------------------------------------------
+
+    fn refresh_sun_if_new_day(&mut self) {
+        let st = unsafe { GetLocalTime() };
+        let today = (st.wYear, st.wMonth, st.wDay);
+        if today != self.last_sun_date {
+            self.last_sun_date = today;
+            self.sun_times = sun::today_local();
+        }
+    }
+
+    fn send_theme(&self, slot: ThemeSlot) {
+        let (apply_apps, apply_system) = if self.darkmode.apply_apps || self.darkmode.apply_system {
+            (self.darkmode.apply_apps, self.darkmode.apply_system)
+        } else {
+            (true, true)
+        };
+        let _ = self.tx.send(Cmd::ApplyTheme(ThemeApplyReq {
+            slot,
+            apply_apps,
+            apply_system,
+        }));
+    }
+
+    fn toggle_theme_now(&mut self, to_dark: bool) {
+        let target = if to_dark { ThemeSlot::Dark } else { ThemeSlot::Light };
+        self.send_theme(target);
+        if self.darkmode.enabled {
+            self.refresh_sun_if_new_day();
+            let st = unsafe { GetLocalTime() };
+            let now_min = st.wHour * 60 + st.wMinute;
+            self.last_theme_slot = Some(self.darkmode.current_slot(now_min, &self.sun_times));
+        }
+        self.pending_theme = None;
+    }
+
+    fn check_darkmode(&mut self, force: bool) {
+        if !self.darkmode.enabled {
+            self.pending_theme = None;
+            return;
+        }
+        self.refresh_sun_if_new_day();
+        let st = unsafe { GetLocalTime() };
+        let now_min = st.wHour * 60 + st.wMinute;
+        let slot = self.darkmode.current_slot(now_min, &self.sun_times);
+
+        if force || self.last_theme_slot != Some(slot) {
+            self.last_theme_slot = Some(slot);
+            if self.darkmode.defer_in_games && shortcuts::fullscreen_game() {
+                self.pending_theme = Some(slot);
+            } else {
+                self.pending_theme = None;
+                self.send_theme(slot);
+            }
+        } else if let Some(pending) = self.pending_theme {
+            if !self.darkmode.defer_in_games || !shortcuts::fullscreen_game() {
+                self.pending_theme = None;
+                self.send_theme(pending);
+            }
         }
     }
 
@@ -1234,27 +1352,7 @@ fn menu_dark_mode(dark: bool) {
     }
 }
 
-fn reg_dword(sub: PCWSTR, name: PCWSTR) -> Option<u32> {
-    let mut v = 0u32;
-    let mut n = 4u32;
-    unsafe {
-        RegGetValueW(HKEY_CURRENT_USER, sub, name, RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as *mut c_void), Some(&mut n))
-            .ok()
-            .ok()?;
-    }
-    Some(v)
-}
-
-fn reg_binary(sub: PCWSTR, name: PCWSTR, buf: &mut [u8]) -> bool {
-    let mut n = buf.len() as u32;
-    unsafe {
-        RegGetValueW(HKEY_CURRENT_USER, sub, name, RRF_RT_REG_BINARY, None, Some(buf.as_mut_ptr() as *mut c_void), Some(&mut n))
-            .is_ok()
-            && n as usize == buf.len()
-    }
-}
-
-fn autostart_enabled() -> bool {
+pub(crate) fn autostart_enabled() -> bool {
     unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_NAME, RRF_RT_REG_SZ, None, None, None).is_ok() }
 }
 

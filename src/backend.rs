@@ -35,6 +35,8 @@ pub enum Cmd {
     SetAll(u32),
     /// Drop every handle and COM object and trim the working set.
     Release,
+    /// Apply Windows Light/Dark theme in the background worker thread.
+    ApplyTheme(crate::darkmode::ThemeApplyReq),
 }
 
 pub struct Row {
@@ -117,6 +119,9 @@ fn run(rx: Receiver<Cmd>, hwnd: HWND, msg: u32) {
                         CoFreeUnusedLibraries();
                         let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
                     }
+                }
+                Cmd::ApplyTheme(req) => {
+                    crate::darkmode::apply_theme(req);
                 }
             }
             next = rx.try_recv().ok();
