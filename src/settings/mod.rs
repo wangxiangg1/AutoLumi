@@ -814,8 +814,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             let new_dpi = (w.0 & 0xFFFF) as u32;
             if new_dpi > 0 && new_dpi != st.dpi {
                 st.dpi = new_dpi;
-                st.fonts.destroy();
-                st.fonts = Fonts::new(new_dpi, st.face);
+                std::mem::replace(&mut st.fonts, Fonts::new(new_dpi, st.face)).destroy();
                 let suggested = *(l.0 as *const RECT);
                 let _ = SetWindowPos(
                     hwnd,

@@ -34,6 +34,10 @@ impl RectF {
         self.x1 - self.x0
     }
 
+    pub fn cx(&self) -> f32 {
+        (self.x0 + self.x1) * 0.5
+    }
+
     pub fn cy(&self) -> f32 {
         (self.y0 + self.y1) * 0.5
     }
