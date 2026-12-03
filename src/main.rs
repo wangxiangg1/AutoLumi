@@ -300,7 +300,9 @@ fn main() {
             app.open_settings();
         } else if std::env::args().any(|a| a == BACKGROUND_ARG) {
             set_eco(true);
-            let _ = app.tx.send(Cmd::Release); // trims the startup working set
+            if app.fade.is_none() {
+                let _ = app.tx.send(Cmd::Release); // trims the startup working set
+            }
         } else {
             app.show();
         }
@@ -382,7 +384,7 @@ impl App {
                 }
                 WM_TIMER if w.0 == TIMER_RELEASE => {
                     let _ = KillTimer(self.hwnd, TIMER_RELEASE);
-                    if !self.visible() {
+                    if !self.visible() && self.fade.is_none() {
                         let _ = self.tx.send(Cmd::Release);
                     }
                 }
@@ -482,8 +484,10 @@ impl App {
                 WM_DISPLAYCHANGE => self.sync_dims(),
                 WM_POWERBROADCAST if w.0 as u32 == PBT_APMRESUMEAUTOMATIC => {
                     self.refresh_sun_if_new_day();
-                    let _ = self.tx.send(Cmd::Refresh);
                     self.check_schedule(true);
+                    if self.visible() && self.fade.is_none() {
+                        let _ = self.tx.send(Cmd::Refresh);
+                    }
                     self.check_darkmode(true);
                 }
                 WM_TIMER if w.0 == TIMER_TRAY => {
@@ -669,8 +673,10 @@ impl App {
         }
         if self.settings.is_none() && !self.visible() {
             set_eco(true);
-            unsafe {
-                SetTimer(self.hwnd, TIMER_RELEASE, RELEASE_MS, None);
+            if self.fade.is_none() {
+                unsafe {
+                    SetTimer(self.hwnd, TIMER_RELEASE, RELEASE_MS, None);
+                }
             }
         }
     }
@@ -757,6 +763,9 @@ impl App {
                 }
             }
         } else {
+            unsafe {
+                let _ = KillTimer(self.hwnd, TIMER_RELEASE);
+            }
             self.fade = Some(FadeState {
                 target,
                 starts: Vec::new(),
@@ -772,6 +781,9 @@ impl App {
         if self.fade.take().is_some() {
             unsafe {
                 let _ = KillTimer(self.hwnd, TIMER_FADE);
+                if !self.visible() {
+                    SetTimer(self.hwnd, TIMER_RELEASE, RELEASE_MS, None);
+                }
             }
         }
     }
@@ -810,11 +822,6 @@ impl App {
         }
         if t >= 1.0 {
             self.cancel_fade();
-            unsafe {
-                if !self.visible() {
-                    SetTimer(self.hwnd, TIMER_RELEASE, RELEASE_MS, None);
-                }
-            }
         }
     }
 
@@ -896,7 +903,9 @@ impl App {
             self.hidden_at = GetTickCount();
         }
         self.tray(NIM_MODIFY);
-        let _ = self.tx.send(Cmd::Release);
+        if self.fade.is_none() {
+            let _ = self.tx.send(Cmd::Release);
+        }
         set_eco(true);
     }
 
@@ -953,16 +962,14 @@ impl App {
         }
         self.tray(NIM_MODIFY);
 
+        if self.rows.is_empty() {
+            self.last_sched_slot = None;
+        }
         if self.fade.as_ref().is_some_and(|f| f.awaiting_rows) {
             let starts: Vec<u32> = self.rows.iter().map(|r| r.value).collect();
             let target = self.fade.as_ref().map(|f| f.target).unwrap_or(0);
             if starts.is_empty() || starts.iter().all(|&v| v == target) {
                 self.cancel_fade();
-                unsafe {
-                    if !self.visible() {
-                        SetTimer(self.hwnd, TIMER_RELEASE, RELEASE_MS, None);
-                    }
-                }
             } else if let Some(f) = &mut self.fade {
                 f.starts = starts;
                 f.started_at = unsafe { GetTickCount() };

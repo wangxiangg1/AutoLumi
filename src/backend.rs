@@ -172,6 +172,9 @@ impl Backend {
     }
 
     fn set(&mut self, i: usize, v: u32) {
+        if self.mons.is_empty() {
+            self.refresh();
+        }
         let Some(m) = self.mons.get_mut(i) else { return };
         m.value = v;
         match &m.ctl {
